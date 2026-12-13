@@ -17,6 +17,18 @@ stays on your PC.
 
 ![DualSenseMini - General page](docs/screenshot.png)
 
+## Contents
+
+- [Quick start](#quick-start)
+- [Features](#features)
+- [Settings, in plain English](#settings-in-plain-english)
+- [Xbox 360 mode](#xbox-360-mode)
+- [Privacy](#privacy)
+- [Troubleshooting](#troubleshooting)
+- [Building from source](#building-from-source)
+- [Project layout](#project-layout)
+- [License](#license)
+
 ## Quick start
 
 1. Download the latest release zip from
@@ -130,7 +142,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) before sending changes.
 | `src/config.rs` | Persisted settings (`config.json` beside the exe) |
 
 Report layouts follow the Linux kernel `hid-playstation` driver (USB
-`0x01`, BT `0x31` full / `0x01` minimal, BT output CRC32 seed `0xA2`).
+`0x01`, BT `0x31` full / `0x01` minimal, BT output CRC32 seed `0xA2`). Release history is in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
