@@ -51,8 +51,9 @@ Needs the free [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases) 
 - **`ViGEmClient.dll` not found** - keep the DLL next to the exe (included in the release zip).
 - **App vanished when I closed the window** - it parked in the tray. Click the tray icon to restore; Quit (sidebar/tray menu) exits.
 - **Double-clicking did nothing** - DualSenseMini is already running (single instance); double-clicking again brings its window back. If you cannot find it, check the tray (bottom-right, behind ^).
+- **Pad never appears / fifth pad missing** - Pair in Windows Bluetooth settings or plug in USB-C, then press PS; only four pads are shown - a fifth appears when a connected pad disconnects.
 - **Game lists two pads / wrong pad works** - pick one path: Xbox 360 mode ON + Steam PlayStation Input OFF for that game, or Xbox mode OFF + let Steam handle the pad. HidHide (optional) can hide the physical pad - whitelist dualsense-mini.exe or this app loses its readout.
-- **Uninstall / move / update** - Quit, turn off Start with Windows (General > Automation) first, then delete or replace the whole folder (exe + ViGEmClient.dll + config.json/dualsense_mini.log beside it); the ViGEmBus driver is separate. Keep the old folder's config.json to keep your settings when updating.
+- **Uninstall / move / update** - Quit, turn off Start with Windows (General > Automation) first, then delete or replace the whole folder (exe + ViGEmClient.dll + config.json/dualsense_mini.log beside it); the ViGEmBus driver is separate. Keep the old folder's config.json to keep your settings when updating. Updates are manual - the app never checks online.
 
 ## Building from source
 

@@ -63,6 +63,7 @@ struct DevSettings {
     rgb: [u8; 3],
     motors: (u8, u8),
     test_gen: u32,
+    last_write_ok: bool,
 }
 
 enum Cmd {
@@ -123,17 +124,13 @@ fn enable_xbox(
         }
         Err(e) => {
             let _ = log_tx.send(format!(
-                "Xbox 360 mode failed for {}: {e} (ViGEmBus driver installed?)",
+                "Xbox 360 mode failed for {}: {e}",
                 hid::short_id(&entry.id)
             ));
-            let mut c = cfg.lock().unwrap();
-            c.device_cfg(&entry.id).xbox360 = false;
-            if !c.save() {
-                let _ = log_tx.send(format!(
-                    "settings save failed for {} - not persisted",
-                    hid::short_id(&entry.id)
-                ));
-            }
+            // Keep the saved preference: a transient failure (driver
+            //mid-install, DLL copied in later) must not permanently
+            // turn Xbox mode off. Runtime state already shows OFF
+            // (no sink), and the next connect retries auto-enable.
             false
         }
     }
@@ -232,14 +229,27 @@ fn scan_devices(
             found.push(info.clone());
             continue;
         }
-        if let Some(info) = hid::inspect_dualsense_path(&p) {
-            found.push(info);
+        if let Some(t) = failures.borrow().get(&p) {
+            if t.elapsed() < Duration::from_secs(10) {
+                continue;
+            }
+        }
+        match hid::inspect_dualsense_path(&p) {
+            Some(info) => {
+                failures.borrow_mut().remove(&p);
+                found.push(info);
+            }
+            None => {
+                failures.borrow_mut().insert(p.clone(), Instant::now());
+            }
         }
     }
     found.sort_by_key(|d| d.usage);
     let found_paths: HashSet<String> = found.iter().map(|d| d.path.clone()).collect();
     suppressed.borrow_mut().retain(|_, exp| Instant::now() < *exp);
-    failures.borrow_mut().retain(|p, _| found_paths.contains(p));
+    failures
+        .borrow_mut()
+        .retain(|p, t| found_paths.contains(p) || t.elapsed() < Duration::from_secs(10));
     // removals
     // A live pad missing from one enumeration is usually a transient
     // hiccup, not a disconnect: require 3 consecutive misses (~3s)
@@ -335,6 +345,7 @@ fn scan_devices(
             rgb: rgb_init,
             motors: (0, 0),
             test_gen: 0,
+            last_write_ok: true,
         }));
         let settings_cb = settings_arc.clone();
         let last_out = Arc::new(Mutex::new(Instant::now() - Duration::from_secs(1)));
@@ -393,12 +404,13 @@ fn scan_devices(
                 };
                 let cap = cfg_cb.lock().unwrap().vibration_cap_pct as f32 / 100.0;
                 if let Some(core) = core_slot_cb.lock().unwrap().clone() {
-                    core.send_output(
+                    let out_ok = core.send_output(
                         (motors.0 as f32 * cap) as u8,
                         (motors.1 as f32 * cap) as u8,
                         led_pct2,
                         (rgb2[0], rgb2[1], rgb2[2]),
                     );
+                    settings_cb.lock().unwrap().last_write_ok = out_ok;
                 }
             }
         });
@@ -419,6 +431,7 @@ fn scan_devices(
                         hid::short_id(&id)
                     ));
                 }
+                settings_arc.lock().unwrap().last_write_ok = init_ok && init_player_ok;
                 failures.borrow_mut().remove(&info.path);
                 let entry = Arc::new(DeviceEntry {
                     id: id.clone(),
@@ -509,7 +522,10 @@ fn handle_cmd(
                     ));
                     e.core.close();
                     devices.lock().unwrap().remove(&id);
-                    {
+                    if ok {
+                        // Only suppress re-open when the link actually
+                        // dropped; a failed power-off leaves the pad on
+                        // and it should reappear on the next scan.
                         let exp = Instant::now() + Duration::from_secs(30);
                         let mut sup = suppressed.borrow_mut();
                         sup.insert(id.clone(), exp);
@@ -569,6 +585,7 @@ fn handle_cmd(
                     (rgb[0], rgb[1], rgb[2]),
                 );
                 let player_ok = e.core.send_player_leds(if player_on { hid::PLAYER_LEDS_ON } else { hid::PLAYER_LEDS_OFF });
+                e.settings.lock().unwrap().last_write_ok = ok && player_ok;
                 if !ok || !player_ok {
                     let _ = log_tx.send(format!("LED update for {}: write failed", hid::short_id(&id)));
                 }
@@ -1576,6 +1593,13 @@ impl App {
                 .size(12.0)
                 .color(TEXT2),
             );
+            if !settings.last_write_ok {
+                ui.label(
+                    egui::RichText::new("Output write failed - pad may not update")
+                        .size(12.0)
+                        .color(APP_RED),
+                );
+            }
         });
 
         caption(ui, "CONTROLLER");
@@ -1677,7 +1701,7 @@ impl App {
                         rect.center(),
                         egui::Align2::CENTER_CENTER,
                         if armed { "Press again to power off" } else { "Power off pad" },
-                        egui::FontId::new(15.0, egui::FontFamily::Proportional),
+                        egui::FontId::new(13.0, egui::FontFamily::Proportional),
                         if armed { Color32::WHITE } else { APP_RED },
                     );
                 } else {
@@ -1688,7 +1712,7 @@ impl App {
                         rect.center(),
                         egui::Align2::CENTER_CENTER,
                         "Power off unavailable over USB",
-                        egui::FontId::new(15.0, egui::FontFamily::Proportional),
+                        egui::FontId::new(13.0, egui::FontFamily::Proportional),
                         TEXT3,
                     );
                 }
@@ -2751,7 +2775,7 @@ impl eframe::App for App {
                         egui::RichText::new(if self.tray.is_some() {
                             "Closing hides to the tray (bottom-right; tap ^ to find it). Click the tray icon to reopen, right-click it for Quit."
                         } else {
-                            "Close window to quit"
+                            "No tray icon - close window to quit"
                         })
                         .size(11.0)
                         .color(TEXT3),
@@ -2907,6 +2931,9 @@ impl eframe::App for App {
         if idle_min > 0 {
             self.sent_off.retain(|id, _| entries.iter().any(|e| &e.id == id));
             for e in &entries {
+                if !e.bt {
+                    continue;
+                }
                 let idle_ms = hid::now_ms().saturating_sub(e.core.last_active_ms.load(Ordering::Relaxed));
                 if idle_ms > (idle_min as u64) * 60_000 && !self.sent_off.contains_key(&e.id) {
                     self.sent_off.insert(e.id.clone(), Instant::now());
@@ -3012,9 +3039,11 @@ fn main() {
             .with_visible(!start_hidden),
         ..Default::default()
     };
-    let _ = eframe::run_native(
+    if let Err(e) = eframe::run_native(
         &format!("DualSenseMini v{}", env!("CARGO_PKG_VERSION")),
         options,
         Box::new(|cc| Ok(Box::new(App::new(cc)))),
-    );
+    ) {
+        try_log_file(&format!("renderer failed to start ({e})"));
+    }
 }

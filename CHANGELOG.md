@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.7.0] - 2026-12-13
+
+### Added
+
+- Light-bar card warns inline when the last output write failed
+- Xbox 360 preference is kept after a failed enable, so a transient driver/DLL problem no longer turns it off permanently
+
+### Changed
+
+- Scan skips paths whose inspection failed within the last 10s
+- Power-off suppression only applies when the Bluetooth link actually dropped; a pad that failed to power off reappears on the next scan
+- Idle auto power-off only targets Bluetooth pads
+- Renderer startup failures are written to the log file
+
 ## [2.6.0] - 2026-12-13
 
 ### Changed
