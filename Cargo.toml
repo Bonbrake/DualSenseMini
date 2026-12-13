@@ -10,7 +10,7 @@ keywords = ["dualsense", "ps5", "controller", "windows", "vigem"]
 
 [dependencies]
 eframe = { version = "0.29", default-features = false, features = ["wgpu"] }
-egui = "0.29"
+egui = "0.38"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tray-icon = "0.19"
