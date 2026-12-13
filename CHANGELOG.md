@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.4.0] - 2026-12-13
+
+### Added
+
+- Report an issue dialog: pre-filled GitHub issue with auto-attached diagnostics (version, Windows build, connections, recent log) plus a copy-diagnostics button. Nothing is sent until you submit on GitHub; your settings file and full device ids are never included
+- Support for up to four controllers (extras are picked up when a slot frees)
+
 ## [2.3.0] - 2026-12-13
 
 ### Added

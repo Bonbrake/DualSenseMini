@@ -1,5 +1,5 @@
 #![windows_subsystem = "windows"]
-//! DualSenseMini (Rust) - minimal PS5 DualSense tool for two controllers.
+//! DualSenseMini (Rust) - minimal PS5 DualSense tool for up to four controllers.
 //! Settings-only dark egui UI: live input values, battery, light bar,
 //! forwarding-rate control, Xbox 360 mode (ViGEmBus), idle
 //! auto-disconnect over Bluetooth, LED control, and tray.
@@ -177,6 +177,11 @@ fn scan_devices(
             map.values().any(|e| e.core.info.path == info.path)
         };
         if already {
+            continue;
+        }
+        // Up to four pads are supported; extras are picked up
+        // automatically when a slot frees (removals run above).
+        if devices.lock().unwrap().len() >= 4 {
             continue;
         }
         let id = DualSenseHid::dev_id_of(&info);
@@ -600,6 +605,9 @@ struct App {
     last_tooltip: String,
     confirm_reset: bool,
     low_batt_warned: HashSet<String>,
+    show_report: bool,
+    report_title: String,
+    report_body: String,
 }
 
 fn card(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
@@ -899,6 +907,9 @@ impl App {
             last_tooltip: String::new(),
             confirm_reset: false,
             low_batt_warned: HashSet::new(),
+            show_report: false,
+            report_title: String::new(),
+            report_body: String::new(),
         };
         app.push_log("DualSenseMini started. Wake a pad with the PS button if none listed.".to_string());
         if app.manager_handle.is_none() {
@@ -915,6 +926,54 @@ impl App {
         while self.logs.len() > 200 {
             self.logs.pop_front();
         }
+    }
+
+    /// Prefilled GitHub issue title/body with diagnostics attached.
+    /// Contains no settings file and only last-4 device-id chars
+    /// (log lines are written that way already) - safe to paste publicly.
+    fn report_payload(&self, entries: &[Arc<DeviceEntry>]) -> (String, String) {
+        let title = if self.report_title.trim().is_empty() {
+            "Bug report".to_string()
+        } else {
+            self.report_title.trim().to_string()
+        };
+        let mut setup = format!(
+            "- DualSenseMini v{}\n- {}\n- ViGEmBus driver file: {}\n- Controllers connected: {}",
+            env!("CARGO_PKG_VERSION"),
+            windows_version(),
+            if std::path::Path::new(VIGEMBUS_SYS).exists() {
+                "present"
+            } else {
+                "missing"
+            },
+            entries.len()
+        );
+        for e in entries {
+            let st = e.core.snapshot_state();
+            let batt = match st.battery_pct {
+                Some(p) => format!("{p}%"),
+                None => "unknown".to_string(),
+            };
+            setup.push_str(&format!(
+                "\n  - {} ({}, battery {})",
+                e.label,
+                if e.bt { "Bluetooth" } else { "USB" },
+                batt
+            ));
+        }
+        let mut recent: Vec<&str> = self.logs.iter().rev().take(15).map(|s| s.as_str()).collect();
+        recent.reverse();
+        let body = format!(
+            "**What happened**\n\n{}\n\n**Setup (auto-filled by DualSenseMini)**\n\n{}\n\n**Recent log (device ids shortened to last 4 chars)**\n\n```text\n{}\n```\n",
+            if self.report_body.trim().is_empty() {
+                "_(describe the problem here - what you clicked, what happened, what you expected)_"
+            } else {
+                self.report_body.trim()
+            },
+            setup,
+            recent.join("\n")
+        );
+        (title, body)
     }
 
     fn shutdown(&mut self) {
@@ -1299,7 +1358,7 @@ impl App {
         ui.add_space(2.0);
         ui.label(
             egui::RichText::new(format!(
-                "{} controller{} connected · applies to both pads",
+                "{} controller{} connected · applies to all pads",
                 entries.len(),
                 if entries.len() == 1 { "" } else { "s" }
             ))
@@ -1585,6 +1644,17 @@ impl App {
                 .color(TEXT2),
             );
             ui.add_space(6.0);
+            if ui.button("Report an issue...").clicked() {
+                self.show_report = true;
+            }
+            ui.label(
+                egui::RichText::new(
+                    "Opens a pre-filled GitHub issue with diagnostics attached - nothing is sent until you submit it there.",
+                )
+                .size(12.0)
+                .color(TEXT3),
+            );
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.hyperlink_to(
                     egui::RichText::new("Project page").size(12.0),
@@ -1597,8 +1667,8 @@ impl App {
                 );
                 ui.label(egui::RichText::new("-").size(12.0).color(TEXT3));
                 ui.hyperlink_to(
-                    egui::RichText::new("Report an issue").size(12.0),
-                    "https://github.com/Bonbrake/DualSenseMini/issues/new",
+                    egui::RichText::new("Open issues").size(12.0),
+                    "https://github.com/Bonbrake/DualSenseMini/issues",
                 );
             });
         });
@@ -1665,6 +1735,68 @@ fn try_log_file(line: &str) {
                 let _ = writeln!(f, "{line}");
             }
         }
+    }
+}
+
+/// Percent-encode a URL query value (GitHub prefilled-issue links).
+fn url_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for &b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+fn windows_version() -> String {
+    #[repr(C)]
+    struct OsVersionInfoExW {
+        size: u32,
+        major: u32,
+        minor: u32,
+        build: u32,
+        platform: u32,
+        csd: [u16; 128],
+    }
+    type FnRtlGetVersion = unsafe extern "system" fn(*mut OsVersionInfoExW) -> i32;
+    let Some(lib) = hid::load_library("ntdll.dll") else {
+        return "Windows".to_string();
+    };
+    let Some(addr) = hid::get_proc(lib, "RtlGetVersion") else {
+        return "Windows".to_string();
+    };
+    let get_version: FnRtlGetVersion = hid::transmute_fn(addr);
+    let mut v = OsVersionInfoExW {
+        size: std::mem::size_of::<OsVersionInfoExW>() as u32,
+        major: 0,
+        minor: 0,
+        build: 0,
+        platform: 0,
+        csd: [0; 128],
+    };
+    if unsafe { get_version(&mut v) } != 0 {
+        return "Windows".to_string();
+    }
+    match (v.major, v.build) {
+        (10, b) if b >= 22000 => format!("Windows 11 (build {b})"),
+        (10, b) => format!("Windows 10 (build {b})"),
+        _ => format!("Windows {}.{} (build {})", v.major, v.minor, v.build),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::url_encode;
+
+    #[test]
+    fn encodes_query_values() {
+        assert_eq!(url_encode("a b\nc/d?e"), "a%20b%0Ac%2Fd%3Fe");
+        assert_eq!(url_encode("DualSenseMini v2.4.0"), "DualSenseMini%20v2.4.0");
+        assert_eq!(url_encode("caf\u{e9}"), "caf%C3%A9");
     }
 }
 
@@ -2000,6 +2132,72 @@ impl eframe::App for App {
                     }
                 });
             });
+
+        if self.show_report {
+            let (title, body) = self.report_payload(&entries);
+            let issue_url = format!(
+                "https://github.com/Bonbrake/DualSenseMini/issues/new?title={}&body={}",
+                url_encode(&title),
+                url_encode(&body)
+            );
+            let mut close_after = false;
+            egui::Window::new("Report an issue")
+                .open(&mut self.show_report)
+                .default_width(560.0)
+                .show(ctx, |ui| {
+                    if ui
+                        .ctx()
+                        .input(|i| i.key_pressed(egui::Key::Escape))
+                    {
+                        close_after = true;
+                    }
+                    ui.label("Describe the problem, then send it as a pre-filled GitHub issue. Diagnostics (version, Windows build, connections, recent log) are attached automatically - your settings file and full device ids are never included.");
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new("Title").size(12.0).color(TEXT3));
+                    ui.text_edit_singleline(&mut self.report_title);
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new("What happened?").size(12.0).color(TEXT3));
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.report_body)
+                            .desired_rows(5)
+                            .desired_width(f32::INFINITY),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new("Attached diagnostics (preview)")
+                            .size(12.0)
+                            .color(TEXT3),
+                    );
+                    egui::ScrollArea::vertical()
+                        .max_height(110.0)
+                        .show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new(body.clone())
+                                    .monospace()
+                                    .size(11.0)
+                                    .color(TEXT2),
+                            );
+                        });
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Open GitHub issue").clicked() {
+                            ui.ctx().open_url(egui::OpenUrl {
+                                url: issue_url.clone(),
+                                new_tab: true,
+                            });
+                        }
+                        if ui.button("Copy diagnostics").clicked() {
+                            ui.ctx().copy_text(body.clone());
+                        }
+                        if ui.button("Close").clicked() {
+                            close_after = true;
+                        }
+                    });
+                });
+            if close_after {
+                self.show_report = false;
+            }
+        }
 
         // idle auto-disconnect
         let idle_min = self.cfg.lock().unwrap().idle_min;

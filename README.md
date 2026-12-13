@@ -20,7 +20,7 @@ No profiles, no macros, no network calls.
 
 ## Settings
 
-Global settings apply to all pads; lightbar, player LEDs and Xbox mode are per pad.
+Global settings apply to all connected pads (up to four); lightbar, player LEDs and Xbox mode are per pad.
 
 | | |
 |---|---|
