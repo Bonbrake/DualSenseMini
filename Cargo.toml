@@ -1,6 +1,6 @@
 [package]
 name = "dualsense-mini"
-version = "2.2.0"
+version = "2.3.0"
 edition = "2021"
 description = "Minimal Windows tray app for Sony DualSense (PS5) controllers: live input and battery readout, LED/deadzone/vibration controls, idle Bluetooth auto-disconnect, and Xbox 360 emulation via ViGEmBus"
 license = "MIT"

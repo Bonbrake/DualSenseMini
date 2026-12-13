@@ -598,6 +598,8 @@ struct App {
     manager_done: Arc<std::sync::atomic::AtomicBool>,
     manager_handle: Option<std::thread::JoinHandle<()>>,
     last_tooltip: String,
+    confirm_reset: bool,
+    low_batt_warned: HashSet<String>,
 }
 
 fn card(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
@@ -895,6 +897,8 @@ impl App {
             manager_done,
             manager_handle,
             last_tooltip: String::new(),
+            confirm_reset: false,
+            low_batt_warned: HashSet::new(),
         };
         app.push_log("DualSenseMini started. Wake a pad with the PS button if none listed.".to_string());
         if app.manager_handle.is_none() {
@@ -1288,6 +1292,7 @@ impl App {
         };
         let vigem_ok = std::path::Path::new(VIGEMBUS_SYS).exists();
         let mut pending_nav: Option<String> = None;
+        let mut pending_reset = false;
         let mut pending_log: Option<String> = None;
 
         ui.label(egui::RichText::new("General").size(27.0).strong().color(TEXT1));
@@ -1484,6 +1489,36 @@ impl App {
                     if ok { "" } else { " (registry failed)" }
                 ));
             }
+            hairline(ui);
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Reset global settings")
+                        .size(14.0)
+                        .color(TEXT1),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let label = if self.confirm_reset {
+                        "Click again to confirm"
+                    } else {
+                        "Reset to defaults"
+                    };
+                    if ui.button(label).clicked() {
+                        if self.confirm_reset {
+                            pending_reset = true;
+                            self.confirm_reset = false;
+                        } else {
+                            self.confirm_reset = true;
+                        }
+                    }
+                });
+            });
+            ui.label(
+                egui::RichText::new(
+                    "Restores the forwarding cap, deadzone, vibration cap and idle timer. Per-pad settings and autostart are kept.",
+                )
+                .size(12.0)
+                .color(TEXT3),
+            );
         });
         ui.add_space(6.0);
         ui.label(
@@ -1568,6 +1603,16 @@ impl App {
             });
         });
 
+        if pending_reset {
+            {
+                let mut c = self.cfg.lock().unwrap();
+                let autostart = c.autostart;
+                *c = Config::default();
+                c.autostart = autostart;
+                c.save();
+            }
+            self.push_log("global settings reset to defaults".to_string());
+        }
         if let Some(id) = pending_nav {
             self.nav = Some(id);
         }
@@ -1659,6 +1704,28 @@ impl eframe::App for App {
 
         let mut entries: Vec<Arc<DeviceEntry>> = self.devices.lock().unwrap().values().cloned().collect();
         entries.sort_by(|a, b| a.id.cmp(&b.id));
+
+        // One-time-per-pad low-battery heads-up (lowest battery step,
+        // not charging) so a fading pad never dies mid-session silently.
+        {
+            let live: HashSet<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+            self.low_batt_warned.retain(|id| live.contains(id.as_str()));
+            for e in &entries {
+                if self.low_batt_warned.contains(&e.id) {
+                    continue;
+                }
+                let st = e.core.snapshot_state();
+                if let Some(p) = st.battery_pct {
+                    if p <= 15 && !st.charging {
+                        self.low_batt_warned.insert(e.id.clone());
+                        self.push_log(format!(
+                            "low battery on {}: {p}% - plug in USB-C to charge",
+                            hid::short_id(&e.id)
+                        ));
+                    }
+                }
+            }
+        }
 
         {
             let tip = if entries.is_empty() {
@@ -1996,7 +2063,7 @@ fn main() {
         ..Default::default()
     };
     let _ = eframe::run_native(
-        "DualSenseMini",
+        &format!("DualSenseMini v{}", env!("CARGO_PKG_VERSION")),
         options,
         Box::new(|cc| Ok(Box::new(App::new(cc)))),
     );
