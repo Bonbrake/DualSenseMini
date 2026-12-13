@@ -461,6 +461,41 @@ fn inspect_path(path: &str) -> Option<DevInfo> {
     })
 }
 
+/// Build a synthetic full-report state for `--demo` mode.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn demo_state(
+    lx: u8,
+    ly: u8,
+    rx: u8,
+    ry: u8,
+    l2: u8,
+    r2: u8,
+    hat: Option<u8>,
+    buttons: u32,
+    touch: Option<(u16, u16)>,
+    gyro: [i16; 3],
+    accel: [i16; 3],
+    seq: u8,
+) -> InputState {
+    let mut st = InputState::default();
+    st.lx = lx;
+    st.ly = ly;
+    st.rx = rx;
+    st.ry = ry;
+    st.l2 = l2;
+    st.r2 = r2;
+    st.hat = hat;
+    st.buttons = buttons;
+    st.touch = touch;
+    st.gyro = gyro;
+    st.accel = accel;
+    st.seq = seq;
+    st.battery_pct = Some(85);
+    st.charging = false;
+    st.fmt = "bt-full";
+    st
+}
+
 /// Inspect one path and keep it only if it is a DualSense gamepad
 /// collection. Shared by the scan loop for previously-unseen paths.
 pub(crate) fn inspect_dualsense_path(path: &str) -> Option<DevInfo> {
@@ -911,6 +946,48 @@ impl Drop for ReaderCleanup {
 }
 
 impl DualSenseHid {
+    /// Fake device used by `--demo` mode: no handles, synthetic state
+    /// feeds the exact same UI paths as a real pad.
+    pub(crate) fn demo_core() -> Arc<Self> {
+        Arc::new(Self {
+            info: DevInfo {
+                path: "demo".to_string(),
+                vid: SONY_VID,
+                pid: DUALSENSE_PID,
+                usage_page: 0x01,
+                usage: 0x05,
+                in_len: 78,
+                out_len: 63,
+                feat_len: 0,
+                mac: None,
+                serial: None,
+                bt: true,
+            },
+            dev_id: "demo".to_string(),
+            read_h: Mutex::new(None),
+            write_h: Mutex::new(None),
+            stop: Arc::new(AtomicBool::new(false)),
+            thread: Mutex::new(None),
+            state: Arc::new(Mutex::new(InputState::default())),
+            hz_milli: Arc::new(AtomicU64::new(20_000)),
+            alive: Arc::new(AtomicBool::new(true)),
+            last_active_ms: Arc::new(AtomicU64::new(now_ms())),
+            write_lock: Mutex::new(()),
+            seq: Mutex::new(0),
+            bufsize: 78,
+            log: Arc::new(|_| {}),
+            write_reported: AtomicU8::new(1),
+            write_evt: Mutex::new(None),
+            closed: AtomicBool::new(false),
+            closing: AtomicBool::new(false),
+        })
+    }
+
+    pub(crate) fn set_demo_state(&self, st: &InputState) {
+        *self.state.lock().unwrap() = st.clone();
+        self.last_active_ms.store(now_ms(), Ordering::Relaxed);
+    }
+
     pub fn dev_id_of(info: &DevInfo) -> String {
         info.mac
             .clone()

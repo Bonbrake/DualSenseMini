@@ -8,7 +8,9 @@ No profiles, no macros, no accounts.
 
 [Download and connect](#download-and-connect) - [Day to day](#day-to-day) - [Settings](#settings) - [Xbox 360 mode](#xbox-360-mode) - [Troubleshooting](#troubleshooting) - [Build from source](#building-from-source)
 
-![The General page: connected pads, rate/deadzone/vibration settings, and automation](docs/screenshot.png)
+![DualSenseMini pad page with simulated live input](docs/demo.gif)
+
+*Simulated input (demo mode) - the real readout updates live from your pad.*
 
 ## Download and connect
 
@@ -19,7 +21,7 @@ No profiles, no macros, no accounts.
 
 > Unsigned build: if SmartScreen blocks it, choose **More info -> Run anyway**.
 
-Needs Windows 10/11 (64-bit) and a standard DualSense (DualSense Edge is not recognized). Portable - about 12 MB, no installer.
+Needs Windows 10/11 (64-bit) and a standard DualSense (DualSense Edge is not recognized). Portable - about 12 MB, no installer. No pad handy? Run `dualsense-mini.exe --demo` to preview the interface with simulated input.
 
 ## Day to day
 

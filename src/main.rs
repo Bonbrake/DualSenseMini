@@ -862,6 +862,8 @@ struct App {
     prev_pad_count: usize,
     seen_pad: bool,
     cleaned_backups: bool,
+    demo: bool,
+    demo_scrolled: bool,
     quitting_since: Option<Instant>,
     show_event: usize,
 }
@@ -1145,7 +1147,11 @@ impl App {
         let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
         let (log_tx, log_rx) = mpsc::channel::<String>();
         let manager_done = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let manager_handle = {
+        let demo = std::env::args().any(|a| a == "--demo");
+        let manager_handle = if demo {
+            manager_done.store(true, Ordering::Relaxed);
+            None
+        } else {
             let cfg2 = cfg.clone();
             let devices2 = devices.clone();
             let log2 = log_tx.clone();
@@ -1195,6 +1201,8 @@ impl App {
             prev_pad_count: 0,
             seen_pad: false,
             cleaned_backups: false,
+            demo,
+            demo_scrolled: false,
             quitting_since: None,
             show_event: {
                 let name = hid::wide("Local\\DualSenseMiniShow");
@@ -1243,11 +1251,86 @@ impl App {
                 try_log_file(&format!("show watcher spawn failed ({e})"));
             }
         }
+        if demo {
+            let core = DualSenseHid::demo_core();
+            let entry = Arc::new(DeviceEntry {
+                id: "demo".to_string(),
+                bt: true,
+                label: "DualSense Bluetooth (demo)".to_string(),
+                core: core.clone(),
+                sink_holder: Arc::new(Mutex::new(None)),
+                settings: Arc::new(Mutex::new(DevSettings {
+                    led_pct: 70,
+                    player_on: true,
+                    rgb: [40, 120, 255],
+                    motors: (0, 0),
+                    test_gen: 0,
+                    last_write_ok: true,
+                })),
+            });
+            app.devices.lock().unwrap().insert("demo".to_string(), entry);
+            app.nav = Some("demo".to_string());
+            let _ = std::thread::Builder::new()
+                .name("ds-demo".to_string())
+                .spawn(move || {
+                    let start = Instant::now();
+                    let mut seq: u8 = 0;
+                    const CYCLE: [u32; 7] = [
+                        hid::B_SQUARE,
+                        hid::B_CROSS,
+                        hid::B_CIRCLE,
+                        hid::B_TRIANGLE,
+                        hid::B_L1,
+                        hid::B_R1,
+                        0,
+                    ];
+                    loop {
+                        let t = start.elapsed().as_secs_f64();
+                        let lx = (128.0 + 82.0 * t.sin()).clamp(0.0, 255.0) as u8;
+                        let ly = (128.0 + 82.0 * (t * 0.9).cos()).clamp(0.0, 255.0) as u8;
+                        let rx = (128.0 + 55.0 * (t * 0.6 + 1.0).sin()).clamp(0.0, 255.0) as u8;
+                        let ry = (128.0 + 55.0 * (t * 0.7).cos()).clamp(0.0, 255.0) as u8;
+                        let l2 = (127.5 + 127.5 * (t * 0.8).sin()).clamp(0.0, 255.0) as u8;
+                        let r2 = (127.5 + 127.5 * (t * 0.8 + 1.57).sin()).clamp(0.0, 255.0) as u8;
+                        let hat = if (t as u64 / 2) % 2 == 0 {
+                            Some(((t * 4.0) as u64 % 8) as u8)
+                        } else {
+                            None
+                        };
+                        let buttons = CYCLE[((t / 1.4) as usize) % CYCLE.len()];
+                        let touch = if t % 6.0 < 3.0 {
+                            let a = t * 1.3;
+                            Some((
+                                (960.0 + 700.0 * a.cos()).clamp(0.0, 1919.0) as u16,
+                                (470.0 + 320.0 * a.sin()).clamp(0.0, 942.0) as u16,
+                            ))
+                        } else {
+                            None
+                        };
+                        let gyro = [
+                            (300.0 * (t * 1.7).sin()) as i16,
+                            (240.0 * (t * 1.3 + 0.7).sin()) as i16,
+                            (180.0 * t.sin()) as i16,
+                        ];
+                        let accel = [
+                            (1600.0 * (t * 0.9).sin()) as i16,
+                            (1600.0 * (t * 1.1 + 1.3).cos()) as i16,
+                            8192,
+                        ];
+                        seq = seq.wrapping_add(1);
+                        core.set_demo_state(&hid::demo_state(
+                            lx, ly, rx, ry, l2, r2, hat, buttons, touch, gyro, accel, seq,
+                        ));
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                });
+            app.push_log("Demo mode: simulated input - no pad connected".to_string());
+        }
         app.push_log("DualSenseMini started. Wake a pad with the PS button if none listed.".to_string());
         if app.show_event == 0 {
             app.push_log("second-launch show event unavailable".to_string());
         }
-        if app.manager_handle.is_none() {
+        if app.manager_handle.is_none() && !demo {
             app.manager_done.store(true, Ordering::Relaxed);
             app.push_log("device manager failed to start; pads unavailable".to_string());
         }
@@ -1355,6 +1438,19 @@ impl App {
     }
 
     fn send_cmd(&mut self, cmd: Cmd) {
+        if self.demo {
+            // No manager thread in demo mode: apply LED changes locally
+            // so sliders stick; hardware commands are no-ops.
+            if let Cmd::SetLed(id, pct, player_on, rgb) = &cmd {
+                if let Some(e) = get_entry(&self.devices, id) {
+                    let mut s = e.settings.lock().unwrap();
+                    s.led_pct = *pct;
+                    s.player_on = *player_on;
+                    s.rgb = *rgb;
+                }
+            }
+            return;
+        }
         if self.cmd_tx.send(cmd).is_err() {
             self.push_log("device manager unavailable - command not delivered".to_string());
         }
@@ -2983,7 +3079,14 @@ impl eframe::App for App {
                     .inner_margin(egui::Margin::symmetric(32.0, 20.0)),
             )
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
+                let mut area = egui::ScrollArea::vertical();
+                if self.demo && !self.demo_scrolled {
+                    // Demo captures start at the live readout section;
+                    // applied once, then scrolling is the user's.
+                    area = area.vertical_scroll_offset(540.0);
+                    self.demo_scrolled = true;
+                }
+                area.show(ui, |ui| {
                     match &selected_entry {
                         Some(entry) => {
                             let entry = entry.clone();

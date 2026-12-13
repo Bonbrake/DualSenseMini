@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.9.0] - 2026-12-13
+
+### Added
+
+- Demo mode ('dualsense-mini.exe --demo') with simulated live input, for trying the interface without a controller handy
+
 ## [2.8.0] - 2026-12-13
 
 ### Added
