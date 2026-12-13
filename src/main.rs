@@ -5,6 +5,7 @@
 //! auto-disconnect over Bluetooth, LED control, and tray.
 mod config;
 mod hid;
+mod update;
 mod xbox;
 
 use config::Config;
@@ -296,6 +297,55 @@ fn scan_devices(
         if already {
             continue;
         }
+        // Up to failures
+        .borrow_mut()
+        .retain(|p, t| found_paths.contains(p) || t.elapsed() < Duration::from_secs(10));
+    // removals
+    // A live pad missing from one enumeration is usually a transient
+    // hiccup, not a disconnect: require 3 consecutive misses (~3s)
+    // before tearing it down. Dead readers are removed immediately.
+    let stale: Vec<String> = {
+        let map = devices.lock().unwrap();
+        let mut misses = misses.borrow_mut();
+        misses.retain(|id, _| map.contains_key(id));
+        let mut out = Vec::new();
+        for e in map.values() {
+            if !e.core.alive() {
+                misses.remove(&e.id);
+                out.push(e.id.clone());
+            } else if !found_paths.contains(&e.core.info.path) {
+                let n = misses.entry(e.id.clone()).or_insert(0);
+                *n += 1;
+                if *n >= 3 {
+                    out.push(e.id.clone());
+                }
+            } else {
+                misses.remove(&e.id);
+            }
+        }
+        out
+    };
+    for id in stale {
+        let entry = devices.lock().unwrap().remove(&id);
+        if let Some(e) = entry {
+            disable_xbox(&e, cfg, log_tx, true, false);
+            e.core.close();
+            if found_paths.contains(&e.core.info.path) {
+                failures.borrow_mut().insert(e.core.info.path.clone(), Instant::now());
+            }
+            misses.borrow_mut().remove(&id);
+            let _ = log_tx.send(format!("DualSense disconnected: {}", hid::short_id(&id)));
+        }
+    }
+    // additions
+    for info in found {
+        let already = {
+            let map = devices.lock().unwrap();
+            map.values().any(|e| e.core.info.path == info.path)
+        };
+        if already {
+            continue;
+        }
         // Up to four pads are supported; extras are picked up
         // automatically when a slot frees (removals run above).
         if devices.lock().unwrap().len() >= 4 {
@@ -443,6 +493,53 @@ fn scan_devices(
                 });
                 // Atomic recheck at insert: if a twin beat us to this id
                 // (or the cap filled), close the just-opened core instead
+                // of orphaning its reader.
+                let inserted = {
+                    let mut map = devices.lock().unwrap();
+                    if map.len() >= 4 || map.contains_key(&id) || entry_tokens_match(&map, &tokens) {
+                        false
+                    } else {
+                        map.insert(id.clone(), entry.clone());
+                        true
+                    }
+                };
+                if !inserted {
+                    core.close();
+                    continue;
+                }
+                let _ = log_tx.send(format!(
+                    "DualSense connected: {} ({}) in_len={}",
+                    hid::short_id(&id),
+                    if info.bt { "Bluetooth" } else { "USB-C" },
+                    info.in_len
+                ));
+                if want_xbox {
+                    enable_xbox(&entry, cfg, log_tx);
+                }
+            }
+            Err(e) => {
+                // Back off retries for a few seconds and only log the
+                // first failure of a streak (scan runs every second).
+                let first_failure = {
+                    let mut f = failures.borrow_mut();
+                    let first = !f.contains_key(&info.path);
+                    f.insert(info.path.clone(), Instant::now());
+                    first
+                };
+                if first_failure {
+                    let _ = log_tx.send(format!("open failed {}: {e}", hid::short_id(&id)));
+                }
+            }
+        }
+    }
+}
+
+fn handle_cmd(
+    cmd: Cmd,
+    cfg: &Arc<Mutex<Config>>,
+    devices: &Arc<Mutex<HashMap<String, Arc<DeviceEntry>>>>,
+    log_tx: &mpsc::Sender<String>,
+    suppressed: &std::cell::RefCell<HashMap<String,         // (or the cap filled), close the just-opened core instead
                 // of orphaning its reader.
                 let inserted = {
                     let mut map = devices.lock().unwrap();
@@ -683,6 +780,55 @@ fn run_manager(
 }
 
 fn set_autostart(on: bool) -> bool {
+    let So = true,
+            Ok(c) => {
+                dispatch(c);
+                loop {
+                    match cmd_rx.try_recv() {
+                        Ok(Cmd::Shutdown) => {
+                            shutdown = true;
+                            break;
+                        }
+                        Ok(c2) => dispatch(c2),
+                        Err(_) => break,
+                    }
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => shutdown = true,
+        }
+        if shutdown {
+            let entries: Vec<Arc<DeviceEntry>> = devices.lock().unwrap().drain().map(|(_, v)| v).collect();
+            for e in entries {
+                let taken_sink = e.sink_holder.lock().unwrap().take();
+                drop(taken_sink);
+                if e.bt {
+                    let ok = e.core.power_off();
+                    let _ = log_tx.send(format!(
+                        "shutdown: power off {} -> {}",
+                        hid::short_id(&e.id),
+                        if ok { "sent" } else { "failed" }
+                    ));
+                }
+                e.core.close();
+            }
+            done.store(true, Ordering::Relaxed);
+            return;
+        }
+        if last_scan.elapsed() >= Duration::from_secs(1) {
+            let log_tx_scan = log_tx.clone();
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                scan_devices(&cfg, &devices, &log_tx_scan, &suppressed, &misses, &failures);
+            }));
+            if res.is_err() {
+                let _ = log_tx.send("scan panicked (recovered)".to_string());
+            }
+            last_scan = Instant::now();
+        }
+    }
+}
+
+fn set_autostart(on: bool) -> bool {
     let Some(lib) = hid::load_library("advapi32.dll") else {
         return false;
     };
@@ -820,6 +966,15 @@ fn setup_tray(log_tx: &mpsc::Sender<String>) -> Option<TrayState> {
 }
 
 // ---------- app ----------
+enum UpdateState {
+    Idle,
+    Checking,
+    UpToDate,
+    Available { version: String, zip_url: String, sums_url: String },
+    Downloading { done: u64, total: u64 },
+    Failed(String),
+}
+
 struct App {
     cfg: Arc<Mutex<Config>>,
     devices: Arc<Mutex<HashMap<String, Arc<DeviceEntry>>>>,
@@ -840,6 +995,8 @@ struct App {
     report_body: String,
     report_focus_pending: bool,
     report_cache: Option<(String, String, String)>,
+    update_state: UpdateState,
+    update_rx: Option<mpsc::Receiver<update::UpdateEvent>>,
     confirm_poweroff: Option<(String, Instant)>,
     notice: Option<String>,
     watchdog_fired: bool,
@@ -849,6 +1006,67 @@ struct App {
     vigem_checked_at: Instant,
     prev_pad_count: usize,
     seen_pad: bool,
+    cleaned_backups: bool,
+    quitting_since: Option<Instant>,
+    show_event: usize,
+}
+
+fn card(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::default()
+        .fill(CARD_BG)
+        .rounding(egui::Rounding::same(10.0))
+        .stroke(egui::Stroke::new(1.0_f32, SEPARATOR))
+        .inner_margin(egui::Margin::symmetric(16.0, 6.0))
+        .show(ui, body)
+        .response;
+}
+
+fn caption(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(16.0);
+    ui.label(
+        egui::RichText::new(text)
+            .size(12.0)
+            .strong()
+            .color(TEXT3),
+    );
+    ui.add_space(6.0);
+}
+
+fn hairline(ui: &mut egui::Ui) {
+    ui.add_space(5.0);
+    let w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 1.0), egui::Sense::hover());
+    ui.painter()
+        .hline(rect.x_range(), rect.min.y, egui::Stroke::new(1.0_f32, SEPARATOR));
+    ui.add_space(5.0);
+}
+
+fn apple_toggle(ui: &mut egui::Ui, on: &mut bool) -> bool {
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(51.0, 31.0), egui::Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+    }
+    let t = ui.ctx().animate_bool(resp.id, *on);
+    let mix = |a: Color32, b: Color32| {
+        Color32::from_rgb(
+            (a.r() as f32 + (b.r() as f32 - a.r() as f32) * t) as u8,
+            (a.g() as f32 + (b.g() as f32 - a.g() as f32) * t) as u8,
+            (a.b() as f32 + (b.b() as f32 - a.b() as f32) * t) as u8,
+        )
+    };
+    let track = mix(TOGGLE_OFF_BG, APP_GREEN);
+    let p = ui.painter();
+    p.rect_filled(rect, egui::Rounding::same(15.5), track);
+    if resp.has_focus() {
+        p.rect_stroke(
+            rect,
+            en: bool,
+    vigem_ok: bool,
+    vigem_checked_at: Instant,
+    prev_pad_count: usize,
+    seen_pad: bool,
+    cleaned_backups: bool,
     quitting_since: Option<Instant>,
     show_event: usize,
 }
@@ -1130,6 +1348,44 @@ impl App {
         let devices: Arc<Mutex<HashMap<String, Arc<DeviceEntry>>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
+   e = egui::Stroke::new(1.0_f32, SEPARATOR);
+            w.expansion = 0.0;
+        }
+        visuals.widgets.inactive.bg_fill = BUTTON_BG;
+        visuals.widgets.hovered.bg_fill = Color32::from_rgb(72, 72, 74);
+        visuals.widgets.active.bg_fill = APP_BLUE;
+        visuals.widgets.noninteractive.bg_fill = CARD_BG;
+        cc.egui_ctx.set_visuals(visuals);
+        let mut style = (*cc.egui_ctx.style()).clone();
+        style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+        style.spacing.button_padding = egui::vec2(12.0, 5.0);
+        style.spacing.window_margin = egui::Margin::same(0.0);
+        style.spacing.menu_margin = egui::Margin::same(6.0);
+        cc.egui_ctx.set_style(style);
+        {
+            let mut fonts = egui::FontDefinitions::default();
+            if let Ok(b) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
+                fonts.font_data.insert("segoe".into(), egui::FontData::from_owned(b));
+                fonts
+                    .families
+                    .get_mut(&egui::FontFamily::Proportional)
+                    .unwrap()
+                    .insert(0, "segoe".into());
+            }
+            if let Ok(b) = std::fs::read(r"C:\Windows\Fonts\segoeuib.ttf") {
+                fonts.font_data.insert("segoe-bold".into(), egui::FontData::from_owned(b));
+                fonts
+                    .families
+                    .get_mut(&egui::FontFamily::Proportional)
+                    .unwrap()
+                    .insert(1, "segoe-bold".into());
+            }
+            cc.egui_ctx.set_fonts(fonts);
+        }
+        let cfg = Arc::new(Mutex::new(Config::load()));
+        let devices: Arc<Mutex<HashMap<String, Arc<DeviceEntry>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
         let (log_tx, log_rx) = mpsc::channel::<String>();
         let manager_done = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let manager_handle = {
@@ -1170,6 +1426,8 @@ impl App {
             report_body: String::new(),
             report_focus_pending: false,
             report_cache: None,
+            update_state: UpdateState::Idle,
+            update_rx: None,
             confirm_poweroff: None,
             notice: None,
             watchdog_fired: false,
@@ -1179,6 +1437,7 @@ impl App {
             vigem_checked_at: Instant::now(),
             prev_pad_count: 0,
             seen_pad: false,
+            cleaned_backups: false,
             quitting_since: None,
             show_event: {
                 let name = hid::wide("Local\\DualSenseMiniShow");
@@ -1322,6 +1581,53 @@ impl App {
         } else {
             shown
         };
+et st = e.core.snapshot_state();
+            let batt = match st.battery_pct {
+                Some(p) => format!("{p}%"),
+                None => "Unknown".to_string(),
+            };
+            setup.push_str(&format!(
+                "\n  - {} ({}, battery {})",
+                e.label,
+                if e.bt { "Bluetooth" } else { "USB-C" },
+                batt
+            ));
+        }
+        // Scrub full ids defensively: log lines are last-4 by construction
+        // today, but never trust future producers blindly. Backticks are
+        // also stripped so a stray one cannot break the markdown fence.
+        let secrets: Vec<String> = entries
+            .iter()
+            .flat_map(|e| {
+                let mut v = vec![e.id.clone()];
+                if let Some(m) = &e.core.info.mac {
+                    v.push(m.clone());
+                }
+                if let Some(s) = &e.core.info.serial {
+                    v.push(s.clone());
+                }
+                v.into_iter().filter(|s| s.len() >= 4)
+            })
+            .collect();
+        let scrub = |line: &str| {
+            let mut out = line.replace('`', "'");
+            for sec in &secrets {
+                out = out.replace(sec.as_str(), &hid::short_id(sec));
+            }
+            out
+        };
+        let mut recent: Vec<String> =
+            self.logs.iter().rev().take(15).map(|s| scrub(s)).collect();
+        recent.reverse();
+        let trimmed = self.report_body.trim();
+        let shown: String = trimmed.chars().take(1500).collect();
+        let desc = if shown.is_empty() {
+            "_(No description provided.)_".to_string()
+        } else if trimmed.chars().count() > 1500 {
+            format!("{shown}\n\n_(description truncated)_")
+        } else {
+            shown
+        };
         // GitHub prefill GETs truncate around ~8k encoded chars; drop the
         // oldest log lines until the encoded body fits with headroom.
         let mut body: String;
@@ -1341,6 +1647,39 @@ impl App {
     fn send_cmd(&mut self, cmd: Cmd) {
         if self.cmd_tx.send(cmd).is_err() {
             self.push_log("device manager unavailable - command not delivered".to_string());
+        }
+    }
+
+    fn start_update_check(&mut self) {
+        let (tx, rx) = mpsc::channel();
+        self.update_rx = Some(rx);
+        self.update_state = UpdateState::Checking;
+        if let Err(e) = std::thread::Builder::new()
+            .name("ds-update-check".to_string())
+            .spawn(move || update::fetch_latest(tx))
+        {
+            self.update_state = UpdateState::Failed(format!("could not start update check ({e})"));
+            self.update_rx = None;
+        }
+    }
+
+    fn start_update_download(&mut self) {
+        let UpdateState::Available {
+            zip_url, sums_url, ..
+        } = std::mem::replace(
+            &mut self.update_state,
+            UpdateState::Downloading { done: 0, total: 0 },
+        ) else {
+            return;
+        };
+        let (tx, rx) = mpsc::channel();
+        self.update_rx = Some(rx);
+        if let Err(e) = std::thread::Builder::new()
+            .name("ds-update-download".to_string())
+            .spawn(move || update::download_and_verify(tx, zip_url, sums_url))
+        {
+            self.update_state = UpdateState::Failed(format!("could not start download ({e})"));
+            self.update_rx = None;
         }
     }
 
@@ -1461,6 +1800,46 @@ impl App {
                 ui.label(egui::RichText::new("Battery").size(14.0).color(TEXT1));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
+                        egui::RichText::new(match st.battery_pct {
+                            Some(p) => format!("{p}%{}", if st.charging { " · Charging" } else { "" }),
+                            None => "Unknown".to_string(),
+                        })
+                        .size(14.0)
+                        .color(TEXT2),
+                    );
+                    battery_capsule(ui, st.battery_pct, st.charging);
+                });
+            });
+            if st.battery_pct.is_none() {
+                ui.label(
+                    egui::RichText::new("(minimal Bluetooth report — battery/motion/touchpad unavailable; try USB-C)")
+                        .size(12.0)
+                        .color(TEXT2),
+                );
+            }
+            hairline(ui);
+            ui.horizontal(|ui| {
+                ui.set_min_height(36.0);
+                ui.label(egui::RichText::new("Connection").size(14.0).color(TEXT1));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new(conn_txt).size(14.0).color(TEXT2));
+                });
+            });
+        });
+
+        caption(ui, "LIGHTBAR");
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.set_min_height(36.0);
+                ui.label(egui::RichText::new("Color").size(14.0).color(TEXT1));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let (r, _) =
+                        ui.allocate_exact_size(egui::vec2(56.0, 20.0), egui::Sense::hover());
+                    let pnt = ui.painter();
+                    pnt.rect_filled(r, egui::Rounding::same(6.0), swatch);
+                    pnt.rect_stroke(
+                        r,
+                      ui.label(
                         egui::RichText::new(match st.battery_pct {
                             Some(p) => format!("{p}%{}", if st.charging { " · Charging" } else { "" }),
                             None => "Unknown".to_string(),
@@ -1700,6 +2079,41 @@ impl App {
                     pnt.text(
                         rect.center(),
                         egui::Align2::CENTER_CENTER,
+                              .stroke(egui::Stroke::new(1.0_f32, SEPARATOR))
+            .inner_margin(egui::Margin::same(0.0))
+            .show(ui, |ui| {
+                if entry.bt {
+                    let w = ui.available_width();
+                    let (rect, resp) =
+                        ui.allocate_exact_size(egui::vec2(w, 44.0), egui::Sense::click());
+                    let armed = matches!(&self.confirm_poweroff, Some((pid, t)) if pid == &id && t.elapsed() < Duration::from_secs(5));
+                    if resp.clicked() {
+                        if armed {
+                            self.confirm_poweroff = None;
+                            self.send_cmd(Cmd::PowerOff(id.clone()));
+                        } else {
+                            self.confirm_poweroff = Some((id.clone(), Instant::now()));
+                        }
+                    }
+                    let fill = if armed {
+                        Color32::from_rgba_unmultiplied(APP_RED.r(), APP_RED.g(), APP_RED.b(), 38)
+                    } else if resp.hovered() || resp.has_focus() {
+                        Color32::from_rgba_unmultiplied(APP_RED.r(), APP_RED.g(), APP_RED.b(), 26)
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    let pnt = ui.painter();
+                    pnt.rect_filled(rect, egui::Rounding::same(10.0), fill);
+                    if resp.has_focus() {
+                        pnt.rect_stroke(
+                            rect,
+                            egui::Rounding::same(10.0),
+                            egui::Stroke::new(2.0_f32, TEXT1),
+                        );
+                    }
+                    pnt.text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
                         if armed { "Press again to power off" } else { "Power off pad" },
                         egui::FontId::new(13.0, egui::FontFamily::Proportional),
                         if armed { Color32::WHITE } else { APP_RED },
@@ -1811,6 +2225,12 @@ impl App {
         ui.label(
             egui::RichText::new(if entries.is_empty() {
                 "No pads connected - listening for a connection".to_string()
+            } else if self.nav.is_none() {
+                format!(
+                    "{} pad{} connected · click a pad to view it live",
+                    entries.len(),
+                    if entries.len() == 1 { "" } else { "s" }
+                )
             } else {
                 format!(
                     "{} pad{} connected · applies to all pads",
@@ -1862,6 +2282,49 @@ impl App {
                         "Ready only means the driver file is present - reinstall ViGEmBus if Xbox 360 mode still fails.",
                     )
                     .size(12.0)
+                    .color(TEXT3),
+                );
+                ui.add_space(4.0);
+            }
+            if entries.is_empty() && self.manager_handle.is_none() {
+                ui.horizontal(|ui| {
+                    ui.set_min_height(36.0);
+                    ui.label(
+                        egui::RichText::new("Device service unavailable")
+                            .size(14.0)
+                            .color(APP_RED),
+                    );
+                });
+                ui.label(
+                    egui::RichText::new(
+                        "The device manager failed to start, so pads cannot be detected. Please restart DualSenseMini.",
+                    )
+                    .size(12.0)
+                    .color(TEXT2),
+                );
+            } else if entries.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.set_min_height(36.0);
+                    ui.label(
+                        egui::RichText::new("No pad found yet - listening...")
+                            .size(14.0)
+                            .color(TEXT3),
+                    );
+                });
+                ui.label(
+                    egui::RichText::new(
+                        "1) Pair in Windows Bluetooth settings (hold PS + Create on the pad), or plug in USB-C. \
+                         2) Press PS to wake it. 3) Click it in the sidebar. Still nothing? Try USB-C once - it should appear within a second.",
+                    )
+                    .size(12.0)
+                    .color(TEXT2),
+                );
+                ui.hyperlink_to(
+                    egui::RichText::new("Open Bluetooth settings").size(12.0).underline(),
+                    "ms-settings:bluetooth",
+                );
+            } else {
+                for )
                     .color(TEXT3),
                 );
                 ui.add_space(4.0);
@@ -2098,6 +2561,47 @@ impl App {
                             self.confirm_reset = false;
                             self.confirm_reset_at = None;
                         } else {
+               
+                ));
+            }
+            ui.label(
+                egui::RichText::new(
+                    "Starts hidden in the tray at login (no window - find it via ^, bottom-right). Keep the exe in this folder; moving it breaks autostart.",
+                )
+                .size(12.0)
+                .color(TEXT3),
+            );
+            hairline(ui);
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Reset global settings")
+                        .size(14.0)
+                        .color(TEXT1),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let reset_armed = self.confirm_reset
+                        && self
+                            .confirm_reset_at
+                            .map(|t| t.elapsed() < Duration::from_secs(10))
+                            .unwrap_or(false);
+                    let label = if reset_armed {
+                        "Press again to confirm"
+                    } else {
+                        "Reset to defaults"
+                    };
+                    let btn = egui::Button::new(
+                        egui::RichText::new(label)
+                            .size(13.0)
+                            .color(if reset_armed { Color32::WHITE } else { TEXT1 }),
+                    )
+                    .fill(if reset_armed { APP_RED } else { BUTTON_BG })
+                    .rounding(egui::Rounding::same(6.0));
+                    if ui.add(btn).clicked() {
+                        if reset_armed {
+                            pending_reset = true;
+                            self.confirm_reset = false;
+                            self.confirm_reset_at = None;
+                        } else {
                             self.confirm_reset = true;
                             self.confirm_reset_at = Some(Instant::now());
                         }
@@ -2176,7 +2680,7 @@ impl App {
             ui.add_space(4.0);
             ui.label(
                 egui::RichText::new(
-                    "Everything stays on this PC: settings in config.json and logs beside the exe. Log lines only ever show the last 4 characters of a device id.",
+                    "Everything stays on this PC: settings in config.json and logs beside the exe. Log lines only ever show the last 4 characters of a device id. The app only touches the network when you click Check for updates.",
                 )
                 .size(12.0)
                 .color(TEXT2),
@@ -2200,6 +2704,62 @@ impl App {
                 .color(TEXT3),
             );
             ui.add_space(6.0);
+            {
+                let (checking, up_to_date, available, downloading, failed) =
+                    match &self.update_state {
+                        UpdateState::Idle => (false, false, None, None, None),
+                        UpdateState::Checking => (true, false, None, None, None),
+                        UpdateState::UpToDate => (false, true, None, None, None),
+                        UpdateState::Available { version, .. } => {
+                            (false, false, Some(version.clone()), None, None)
+                        }
+                        UpdateState::Downloading { done, total } => {
+                            (false, false, None, Some((*done, *total)), None)
+                        }
+                        UpdateState::Failed(e) => (false, false, None, None, Some(e.clone())),
+                    };
+                ui.horizontal(|ui| {
+                    if checking {
+                        ui.add_enabled(false, egui::Button::new("Checking for updates..."));
+                    } else if let Some(version) = available {
+                        ui.label(
+                            egui::RichText::new(format!("DualSenseMini v{version} is available."))
+                                .size(12.0)
+                                .color(TEXT1),
+                        );
+                        if ui.button("Update now").clicked() {
+                            self.start_update_download();
+                        }
+                    } else if let Some((done, total)) = downloading {
+                        let pct = if total > 0 { done * 100 / total } else { 0 };
+                        ui.add_enabled(
+                            false,
+                            egui::Button::new(format!("Downloading update... {pct}%")),
+                        );
+                    } else if let Some(e) = failed {
+                        ui.label(
+                            egui::RichText::new(format!("Update failed: {e}"))
+                                .size(12.0)
+                                .color(APP_RED),
+                        );
+                        if ui.button("Try again").clicked() {
+                            self.start_update_check();
+                        }
+                    } else if up_to_date {
+                        ui.label(
+                            egui::RichText::new("You're up to date.")
+                                .size(12.0)
+                                .color(TEXT2),
+                        );
+                        if ui.button("Check again").clicked() {
+                            self.start_update_check();
+                        }
+                    } else if ui.button("Check for updates").clicked() {
+                        self.start_update_check();
+                    }
+                });
+            }
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.hyperlink_to(
                     egui::RichText::new("Project page").size(12.0).underline(),
@@ -2207,7 +2767,48 @@ impl App {
                 );
                 ui.label(egui::RichText::new("·").size(12.0).color(TEXT3));
                 ui.hyperlink_to(
-                    egui::RichText::new("Download updates").size(12.0).underline(),
+                    egui::RichText::new("Releases").size(12.0).underline(),
+                    "https://github.com/Bonbrake/DualSenseMini/releases/latest",
+                );
+                ui.label(egui::RichText::new("·").size(12.0).color(TEXT3));
+                ui.hyperlink_to(
+                    egui::RichText::new("Open issues").size(12.0).underline(),
+                    "https://github.com/Bonbrake/DualSenseMini/issues",
+                );
+            });
+        });
+
+        if pending_reset {
+            let saved = {
+                let mut c = self.cfg.lock().unwrap();
+                let autostart = c.autostart;
+                let devices_saved = std::mem::take(&mut c.devices);
+                *c = Confui.button("Try again").clicked() {
+                            self.start_update_check();
+                        }
+                    } else if up_to_date {
+                        ui.label(
+                            egui::RichText::new("You're up to date.")
+                                .size(12.0)
+                                .color(TEXT2),
+                        );
+                        if ui.button("Check again").clicked() {
+                            self.start_update_check();
+                        }
+                    } else if ui.button("Check for updates").clicked() {
+                        self.start_update_check();
+                    }
+                });
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.hyperlink_to(
+                    egui::RichText::new("Project page").size(12.0).underline(),
+                    "https://github.com/Bonbrake/DualSenseMini",
+                );
+                ui.label(egui::RichText::new("·").size(12.0).color(TEXT3));
+                ui.hyperlink_to(
+                    egui::RichText::new("Releases").size(12.0).underline(),
                     "https://github.com/Bonbrake/DualSenseMini/releases/latest",
                 );
                 ui.label(egui::RichText::new("·").size(12.0).color(TEXT3));
@@ -2412,6 +3013,103 @@ impl eframe::App for App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
         }
+        // Drain updater events (check/download run on worker threads).
+        if self.update_rx.is_some() {
+            let rx = self.update_rx.take().unwrap();
+            let mut events = Vec::new();
+            while let Ok(ev) = rx.try_recv() {
+                let terminal = !matches!(ev, update::UpdateEvent::Progress { .. });
+                events.push(ev);
+                if terminal {
+                    break;
+                }
+            }
+            for ev in events {
+                match ev {
+                    update::UpdateEvent::UpToDate(_) => {
+                        self.update_state = UpdateState::UpToDate;
+                    }
+                    update::UpdateEvent::Available {
+                        version,
+                        zip_url,
+                        sums_url,
+                    } => {
+                        self.push_log(format!("update available: v{version}"));
+                        self.update_state = UpdateState::Available {
+                            version,
+                            zip_url,
+                            sums_url,
+                        };
+                    }
+                    update::UpdateEvent::Progress { done, total } => {
+                        self.update_state = UpdateState::Downloading { done, total };
+                    }
+                    update::UpdateEvent::Downloaded(path) => {
+                        match update::install_from_zip(&path) {
+                            Ok(()) => {
+                                try_log_file("update installed; restarting");
+                                std::thread::sleep(Duration::from_millis(300));
+                                std::process::exit(0);
+                            }
+                            Err(e) => {
+                                self.push_log(format!("update install failed: {e}"));
+                                self.update_state = UpdateState::Failed(e);
+                            }
+                        }
+                    }
+                    update::UpdateEvent::Failed(e) => {
+                        selfdate::UpdateEvent::Progress { .. });
+                events.push(ev);
+                if terminal {
+                    break;
+                }
+            }
+            for ev in events {
+                match ev {
+                    update::UpdateEvent::UpToDate(_) => {
+                        self.update_state = UpdateState::UpToDate;
+                    }
+                    update::UpdateEvent::Available {
+                        version,
+                        zip_url,
+                        sums_url,
+                    } => {
+                        self.push_log(format!("update available: v{version}"));
+                        self.update_state = UpdateState::Available {
+                            version,
+                            zip_url,
+                            sums_url,
+                        };
+                    }
+                    update::UpdateEvent::Progress { done, total } => {
+                        self.update_state = UpdateState::Downloading { done, total };
+                    }
+                    update::UpdateEvent::Downloaded(path) => {
+                        match update::install_from_zip(&path) {
+                            Ok(()) => {
+                                try_log_file("update installed; restarting");
+                                std::thread::sleep(Duration::from_millis(300));
+                                std::process::exit(0);
+                            }
+                            Err(e) => {
+                                self.push_log(format!("update install failed: {e}"));
+                                self.update_state = UpdateState::Failed(e);
+                            }
+                        }
+                    }
+                    update::UpdateEvent::Failed(e) => {
+                        self.push_log(format!("update failed: {e}"));
+                        self.update_state = UpdateState::Failed(e);
+                    }
+                }
+            }
+            if matches!(
+                self.update_state,
+                UpdateState::Checking | UpdateState::Downloading { .. }
+            ) {
+                self.update_rx = Some(rx);
+            }
+        }
         self.poll_tray(ctx);
         // Watchdog: if the manager wedges during shutdown (a hung BT
         // call has no timeout), close anyway after 5s instead of
@@ -2561,6 +3259,50 @@ impl eframe::App for App {
                         r.center(),
                         4.0,
                         if vigem_ok { APP_GREEN } else { APP_RED },
+                    );
+                    ui.label(
+                        egui::RichText::new(if vigem_ok {
+                            "ViGEmBus: Ready"
+                        } else {
+                            "ViGEmBus: Missing (Xbox only)"
+                        })
+                        .size(11.0)
+                        .color(TEXT2),
+                    );
+                });
+
+                caption(ui, "CONTROLLERS");
+                if entries.is_empty() && self.manager_handle.is_none() {
+                    ui.label(
+                        egui::RichText::new("No controllers")
+                            .size(13.0)
+                            .color(APP_RED),
+                    );
+                    ui.label(
+                        egui::RichText::new(
+                            "Device manager failed to start - pads unavailable. Please restart DualSenseMini.",
+                        )
+                        .size(12.0)
+                        .color(TEXT2),
+                    );
+                } else if entries.is_empty() {
+                    ui.label(
+                        egui::RichText::new("No controllers")
+                            .size(13.0)
+                            .color(TEXT3),
+                    );
+                    ui.label(
+                        egui::RichText::new("No pad yet? Pair in Bluetooth settings, then press PS.")
+                            .size(12.0)
+                            .color(TEXT2),
+                    );
+                    ui.label(
+                        egui::RichText::new("Or plug in USB-C.")
+                            .size(12.0)
+                            .color(TEXT2),
+                    );
+                    ui.hyperlink_to(
+                        eg_ok { APP_GREEN } else { APP_RED },
                     );
                     ui.label(
                         egui::RichText::new(if vigem_ok {
@@ -2782,6 +3524,45 @@ impl eframe::App for App {
                     );
                     let quit_btn = egui::Button::new(
                         egui::RichText::new("Quit").size(13.0).color(TEXT1),
+                                 3.0,
+                            Color32::WHITE,
+                        );
+                    }
+                    let tx = rect.min.x + 44.0;
+                    pnt.text(
+                        egui::pos2(tx, rect.min.y + 13.0),
+                        egui::Align2::LEFT_CENTER,
+                        "General",
+                        egui::FontId::new(13.0, egui::FontFamily::Proportional),
+                        if selected { TEXT1 } else { TEXT2 },
+                    );
+                    pnt.text(
+                        egui::pos2(tx, rect.min.y + 31.0),
+                        egui::Align2::LEFT_CENTER,
+                        "Rate cap · Automation",
+                        egui::FontId::new(12.0, egui::FontFamily::Proportional),
+                        TEXT2,
+                    );
+                }
+
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new("Quit also powers off Bluetooth pads.")
+                            .size(11.0)
+                            .color(TEXT3),
+                    );
+                    ui.label(
+                        egui::RichText::new(if self.tray.is_some() {
+                            "Closing hides to the tray (bottom-right; tap ^ to find it). Click the tray icon to reopen, right-click it for Quit."
+                        } else {
+                            "No tray icon - close window to quit"
+                        })
+                        .size(11.0)
+                        .color(TEXT3),
+                    );
+                    let quit_btn = egui::Button::new(
+                        egui::RichText::new("Quit").size(13.0).color(TEXT1),
                     )
                     .fill(BUTTON_BG)
                     .rounding(egui::Rounding::same(6.0))
@@ -2943,6 +3724,58 @@ impl eframe::App for App {
             }
         }
 
+        // Defer old-backup cleanup until after the first frame has
+        // run: a build that panics on its first frame keeps its
+        // .old.exe rollback available.
+        if !self.cleaned_backups {
+            self.cleaned_backups = true;
+            update::cleanup_old_backups();
+        }
+
+        // Adaptive repaint: live surfaces (pad page, dialog, dragging,
+        // quitting) run at frame rate; everything else - including the
+        // tray-parked heartbeat that polls tray/log/idle logic - runs
+        // at 4 fps instead of burning a core at 60 fps forever. egui
+        // still repaints immediately on real input events.
+        if ctx.input(|i| i.viewport().focused) == Some(true) {
+            self.window_hidden = false;
+        }
+        let hidden = self.window_hidden
+            || ctx.input(|i| i.viewport().minimized) == Some(true);
+        let fast = !hidden
+            && (self.quitting
+                || self.show_report
+                || self.nav.is_some()
+                || ctx.input(|i| i.pointer.primary_down()));
+        ctx.request_repaint_after(Duration::from_millis(if fast { 16 } else { 250 }));
+    }
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn CreateMutexW(
+        attrs: *mut std::ffi::c_void,
+        owner: i32,
+        name: *const u16,
+    ) -> *mut std::ffi::c_void;
+    fn SetLastError(code: u32);
+ g_sub(e.core.last_active_ms.load(Ordering::Relaxed));
+                if idle_ms > (idle_min as u64) * 60_000 && !self.sent_off.contains_key(&e.id) {
+                    self.sent_off.insert(e.id.clone(), Instant::now());
+                    self.push_log(format!("idle {idle_min} min: powering off {}", hid::short_id(&e.id)));
+                    self.send_cmd(Cmd::PowerOff(e.id.clone()));
+                }
+            }
+        }
+
+        // Defer old-backup cleanup until after the first frame has
+        // run: a build that panics on its first frame keeps its
+        // .old.exe rollback available.
+        if !self.cleaned_backups {
+            self.cleaned_backups = true;
+            update::cleanup_old_backups();
+        }
+
         // Adaptive repaint: live surfaces (pad page, dialog, dragging,
         // quitting) run at frame rate; everything else - including the
         // tray-parked heartbeat that polls tray/log/idle logic - runs
@@ -2995,13 +3828,32 @@ fn main() {
     // Clear first so a stale ERROR_ALREADY_EXISTS from startup cannot make
     // the first launch exit, and read it back immediately after the call.
     unsafe { SetLastError(0) };
-    let _instance_mutex =
+    let mut _instance_mutex =
         unsafe { CreateMutexW(std::ptr::null_mut(), 0, mutex_name.as_ptr()) };
-    let create_error = hid::last_error();
+    let mut create_error = hid::last_error();
+    if create_error == 183 && std::env::var_os("DUALSENSEMINI_UPDATED").is_some() {
+        // Update restart: the old process exits right after spawning
+        // us; wait for it to release the mutex instead of bouncing off.
+        for _ in 0..50 {
+            std::thread::sleep(Duration::from_millis(100));
+            unsafe { SetLastError(0); }
+            _instance_mutex =
+                unsafe { CreateMutexW(std::ptr::null_mut(), 0, mutex_name.as_ptr()) };
+            create_error = hid::last_error();
+            if !_instance_mutex.is_null() && create_error != 183 {
+                break;
+            }
+        }
+    }
     if _instance_mutex.is_null() || create_error == 183 {
         // Already running: ask the live instance to show its window
         // (it may be parked in the tray, where double-clicking the exe
         // would otherwise appear to do nothing).
+        if std::env::var_os("DUALSENSEMINI_UPDATED").is_some() {
+            try_log_file(
+                "update restart: previous instance still running after 5s - relaunch manually",
+            );
+        }
         if !_instance_mutex.is_null() {
             let event_name: Vec<u16> = "Local\\DualSenseMiniShow"
                 .encode_utf16()
@@ -3022,6 +3874,50 @@ fn main() {
         return;
     }
     let start_hidden = std::env::args().any(|a| a == "--tray");
+    if std::env::args().any(|a| a == "--check-updates") {
+        let (tx, rx) = mpsc::channel();
+        update::fetch_latest(tx);
+        match rx.recv() {
+            Ok(update::UpdateEvent::UpToDate(v)) => {
+                try_log_file(&format!("update check: already at latest ({v})"));
+            }
+            Ok(update::UpdateEvent::Available { version, .. }) => {
+                try_log_file(&format!("update check: v{version} available"));
+            }
+            Ok(update::UpdateEvent::Failed(e)) => {
+                try_log_file(&format!("update check failed: {e}"));
+            }
+            _ => {}
+        }
+        return;
+    }
+    if std::env::args().any(|a| a == "--download-update") {
+        let (tx, rx) = mpsc::channel();
+        update::fetch_latest(tx);
+        match rx.recv() {
+            Ok(update::UpdateEvent::Available { zip_url, sums_url, .. }) => {
+                let (tx2, rx2) = mpsc::channel();
+                update::download_and_verify(tx2, zip_url, sums_url);
+                match rx2.recv() {
+                    Ok(update::UpdateEvent::Downloaded(p)) => {
+                        try_log_file(&format!("update downloaded + verified: {}", p.display()));
+                    }
+                    Ok(update::UpdateEvent::Failed(e)) => {
+                        try_log_file(&format!("update download failed: {e}"));
+                    }
+                    _ => {}
+                }
+            }
+            Ok(update::UpdateEvent::UpToDate(v)) => {
+                try_log_file(&format!("update check: already at latest ({v})"));
+            }
+            Ok(update::UpdateEvent::Failed(e)) => {
+                try_log_file(&format!("update check failed: {e}"));
+            }
+            _ => {}
+        }
+        return;
+    }
     std::panic::set_hook(Box::new(|info| {
         let msg = format!("PANIC: {info}");
         try_log_file(&msg);

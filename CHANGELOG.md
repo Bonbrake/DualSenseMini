@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.8.0] - 2026-12-13
+
+### Added
+
+- In-app updater (General > About > Check for updates): checks GitHub Releases, downloads the new zip, verifies it against SHA256SUMS, swaps the exe in place (previous build kept as dualsense-mini.old.exe until next launch), and restarts. User-triggered only - see Privacy
+
+### Changed
+
+- Privacy wording: no network activity except update checks you start yourself
+- General header now tells you to click a pad to view it live until one is selected
+
 ## [2.7.0] - 2026-12-13
 
 ### Added
