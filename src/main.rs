@@ -1,7 +1,7 @@
 #![windows_subsystem = "windows"]
 //! DualSenseMini (Rust) - minimal PS5 DualSense tool for two controllers.
 //! Settings-only dark egui UI: live input values, battery, light bar,
-//! polling/forwarding control, Xbox 360 mode (ViGEmBus), idle
+//! forwarding-rate control, Xbox 360 mode (ViGEmBus), idle
 //! auto-disconnect over Bluetooth, LED control, and tray.
 mod config;
 mod hid;
@@ -1323,6 +1323,20 @@ impl App {
                 });
             });
             hairline(ui);
+            if !vigem_ok {
+                ui.label(
+                    egui::RichText::new(
+                        "Xbox 360 mode needs the free ViGEmBus driver. Live readout works without it.",
+                    )
+                    .size(12.0)
+                    .color(TEXT2),
+                );
+                ui.hyperlink_to(
+                    egui::RichText::new("Download ViGEmBus from GitHub").size(12.0),
+                    "https://github.com/nefarius/ViGEmBus/releases",
+                );
+                ui.add_space(4.0);
+            }
             if entries.is_empty() {
                 ui.horizontal(|ui| {
                     ui.set_min_height(36.0);
@@ -1334,7 +1348,8 @@ impl App {
                 });
                 ui.label(
                     egui::RichText::new(
-                        "Wake a pad with the PS button over Bluetooth, or plug in USB-C.",
+                        "New here? 1) Pair the pad in Windows Bluetooth settings, or plug in USB-C. \
+                         2) Press the PS button to wake it. 3) It shows up here and in the sidebar.",
                     )
                     .size(12.0)
                     .color(TEXT2),
@@ -1383,7 +1398,7 @@ impl App {
         caption(ui, "INPUT");
         card(ui, |ui| {
             ui.label(
-                egui::RichText::new("Input rate cap")
+                egui::RichText::new("Virtual pad rate cap")
                     .size(14.0)
                     .color(TEXT1),
             );
@@ -1481,6 +1496,19 @@ impl App {
 
         caption(ui, "ACTIVITY");
         card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Log lines also go to dualsense_mini.log beside the exe.")
+                        .size(12.0)
+                        .color(TEXT3),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Clear").clicked() {
+                        self.logs.clear();
+                    }
+                });
+            });
+            ui.add_space(6.0);
             egui::Frame::default()
                 .fill(WINDOW_BG)
                 .rounding(egui::Rounding::same(6.0))
@@ -1501,6 +1529,43 @@ impl App {
                         });
                 })
                 .response;
+        });
+
+        caption(ui, "ABOUT");
+        card(ui, |ui| {
+            ui.label(
+                egui::RichText::new(format!(
+                    "DualSenseMini v{} - a small tray app for Sony DualSense (PS5) controllers.",
+                    env!("CARGO_PKG_VERSION")
+                ))
+                .size(13.0)
+                .color(TEXT1),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(
+                    "Everything stays on this PC: settings in config.json and logs beside the exe. Log lines only ever show the last 4 characters of a device id.",
+                )
+                .size(12.0)
+                .color(TEXT2),
+            );
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.hyperlink_to(
+                    egui::RichText::new("Project page").size(12.0),
+                    "https://github.com/Bonbrake/DualSenseMini",
+                );
+                ui.label(egui::RichText::new("-").size(12.0).color(TEXT3));
+                ui.hyperlink_to(
+                    egui::RichText::new("Download updates").size(12.0),
+                    "https://github.com/Bonbrake/DualSenseMini/releases",
+                );
+                ui.label(egui::RichText::new("-").size(12.0).color(TEXT3));
+                ui.hyperlink_to(
+                    egui::RichText::new("Report an issue").size(12.0),
+                    "https://github.com/Bonbrake/DualSenseMini/issues/new",
+                );
+            });
         });
 
         if let Some(id) = pending_nav {
@@ -1676,6 +1741,11 @@ impl eframe::App for App {
                             .size(11.0)
                             .color(TEXT3),
                     );
+                    ui.label(
+                        egui::RichText::new("Or plug in USB-C.")
+                            .size(11.0)
+                            .color(TEXT3),
+                    );
                 }
                 for (idx, e) in entries.iter().enumerate() {
                     let selected = self.nav.as_deref() == Some(e.id.as_str());
@@ -1812,7 +1882,7 @@ impl eframe::App for App {
                     pnt.text(
                         egui::pos2(tx, rect.min.y + 31.0),
                         egui::Align2::LEFT_CENTER,
-                        "Polling · automation",
+                        "Forwarding · automation",
                         egui::FontId::new(11.0, egui::FontFamily::Proportional),
                         TEXT2,
                     );
