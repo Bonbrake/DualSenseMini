@@ -213,7 +213,30 @@ fn scan_devices(
     misses: &std::cell::RefCell<HashMap<String, u32>>,
     failures: &std::cell::RefCell<HashMap<String, Instant>>,
 ) {
-    let found: Vec<DevInfo> = hid::find_dualsenses();
+    // Connected pads keep their cached DevInfo: skip the per-second
+    // CreateFile+caps+serial reopen for paths already open. Only
+    // previously-unseen Sony paths pay the full inspection.
+    let known: HashMap<String, DevInfo> = {
+        let map = devices.lock().unwrap();
+        map.values()
+            .map(|e| (e.core.info.path.clone(), e.core.info.clone()))
+            .collect()
+    };
+    let mut found: Vec<DevInfo> = Vec::new();
+    for p in hid::enumerate_hid_paths() {
+        let up = p.to_uppercase();
+        if !up.contains("054C") && !up.contains("BTHENUM") {
+            continue;
+        }
+        if let Some(info) = known.get(&p) {
+            found.push(info.clone());
+            continue;
+        }
+        if let Some(info) = hid::inspect_dualsense_path(&p) {
+            found.push(info);
+        }
+    }
+    found.sort_by_key(|d| d.usage);
     let found_paths: HashSet<String> = found.iter().map(|d| d.path.clone()).collect();
     suppressed.borrow_mut().retain(|_, exp| Instant::now() < *exp);
     failures.borrow_mut().retain(|p, _| found_paths.contains(p));
@@ -577,30 +600,39 @@ fn run_manager(
     let suppressed: std::cell::RefCell<HashMap<String, Instant>> = std::cell::RefCell::new(HashMap::new());
     let misses: std::cell::RefCell<HashMap<String, u32>> = std::cell::RefCell::new(HashMap::new());
     let failures: std::cell::RefCell<HashMap<String, Instant>> = std::cell::RefCell::new(HashMap::new());
+    // Block on the channel until a command arrives or the next scan is
+    // due: no fixed-interval polling loop burning wakeups at idle.
+    let dispatch = |c: Cmd| {
+        // A panicking command must not kill the manager (the guard
+        // would end shutdown, but pads would die).
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            handle_cmd(c, &cfg, &devices, &log_tx, &suppressed)
+        }));
+        if res.is_err() {
+            let _ = log_tx.send("command panicked (recovered)".to_string());
+        }
+    };
     loop {
         let mut shutdown = false;
-        loop {
-            match cmd_rx.try_recv() {
-                Ok(Cmd::Shutdown) => {
-                    shutdown = true;
-                    break;
-                }
-                Ok(c) => {
-                    // A panicking command must not kill the manager
-                    // (the guard would end shutdown, but pads would die).
-                    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        handle_cmd(c, &cfg, &devices, &log_tx, &suppressed)
-                    }));
-                    if res.is_err() {
-                        let _ = log_tx.send("command panicked (recovered)".to_string());
+        let timeout =
+            (last_scan + Duration::from_secs(1)).saturating_duration_since(Instant::now());
+        match cmd_rx.recv_timeout(timeout) {
+            Ok(Cmd::Shutdown) => shutdown = true,
+            Ok(c) => {
+                dispatch(c);
+                loop {
+                    match cmd_rx.try_recv() {
+                        Ok(Cmd::Shutdown) => {
+                            shutdown = true;
+                            break;
+                        }
+                        Ok(c2) => dispatch(c2),
+                        Err(_) => break,
                     }
                 }
-                Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    shutdown = true;
-                    break;
-                }
             }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => shutdown = true,
         }
         if shutdown {
             let entries: Vec<Arc<DeviceEntry>> = devices.lock().unwrap().drain().map(|(_, v)| v).collect();
@@ -630,7 +662,6 @@ fn run_manager(
             }
             last_scan = Instant::now();
         }
-        std::thread::sleep(Duration::from_millis(30));
     }
 }
 
@@ -1054,7 +1085,6 @@ impl App {
         cc.egui_ctx.set_visuals(visuals);
         let mut style = (*cc.egui_ctx.style()).clone();
         style.spacing.item_spacing = egui::vec2(8.0, 8.0);
-        style.spacing.slider_width = 420.0;
         style.spacing.button_padding = egui::vec2(12.0, 5.0);
         style.spacing.window_margin = egui::Margin::same(0.0);
         style.spacing.menu_margin = egui::Margin::same(6.0);
@@ -1483,7 +1513,6 @@ impl App {
             }
             hairline(ui);
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
                 for (name, col) in [
                     ("Blue", [40u8, 120, 255]),
                     ("Red", [255, 40, 40]),

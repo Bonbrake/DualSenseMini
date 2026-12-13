@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.6.0] - 2026-12-13
+
+### Changed
+
+- Manager thread now blocks on its command channel instead of polling every 30ms; idle wakeups drop to the 1s scan cadence
+- Scan no longer reopens already-connected pads every second (cached device info is reused)
+- Reader idle stop-poll relaxed from 100ms to 500ms (reports still wake it instantly)
+- Release binary builds with fat LTO (~10% smaller)
+
+### Removed
+
+- Dead `find_dualsenses` wrapper and unused spacing overrides
+
 ## [2.5.0] - 2026-12-13
 
 ### Added

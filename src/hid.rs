@@ -328,7 +328,7 @@ fn paths_for_guid(guid: &[u8; 16], flags: u32) -> Vec<String> {
     out
 }
 
-fn enumerate_hid_paths() -> Vec<String> {
+pub(crate) fn enumerate_hid_paths() -> Vec<String> {
     // HID GUID without PRESENT catches USB pads (ghosts filtered later by a
     // successful open). Live Bluetooth DualSenses only appear under the BT
     // HID service GUID with PRESENT; HID-GUID enumeration misses them here.
@@ -430,7 +430,7 @@ pub struct DevInfo {
     vid: u16,
     pid: u16,
     usage_page: u16,
-    usage: u16,
+    pub(crate) usage: u16,
     pub in_len: u16,
     out_len: u16,
     feat_len: u16,
@@ -461,28 +461,19 @@ fn inspect_path(path: &str) -> Option<DevInfo> {
     })
 }
 
-pub fn find_dualsenses() -> Vec<DevInfo> {
-    let mut found = Vec::new();
-    let all_paths = enumerate_hid_paths();
-    for p in all_paths {
-        let up = p.to_uppercase();
-        if !up.contains("054C") && !up.contains("BTHENUM") {
-            continue;
-        }
-        if let Some(info) = inspect_path(&p) {
-            if info.vid == SONY_VID
-                && info.pid == DUALSENSE_PID
-                && info.usage_page == 0x01
-                && (info.usage == 0x04 || info.usage == 0x05)
-            {
-                found.push(info);
-            }
-        }
+/// Inspect one path and keep it only if it is a DualSense gamepad
+/// collection. Shared by the scan loop for previously-unseen paths.
+pub(crate) fn inspect_dualsense_path(path: &str) -> Option<DevInfo> {
+    let info = inspect_path(path)?;
+    if info.vid == SONY_VID
+        && info.pid == DUALSENSE_PID
+        && info.usage_page == 0x01
+        && (info.usage == 0x04 || info.usage == 0x05)
+    {
+        Some(info)
+    } else {
+        None
     }
-    // Prefer the gamepad collection (usage 0x04) over the mouse
-    // collection (0x05) when a pad enumerates both.
-    found.sort_by_key(|d| d.usage);
-    found
 }
 
 // ---------- input report ----------
@@ -1087,7 +1078,7 @@ impl DualSenseHid {
                         }
                         break 'outer;
                     }
-                    if unsafe { WaitForSingleObject(evt, 100) } == 0 {
+                    if unsafe { WaitForSingleObject(evt, 500) } == 0 {
                         break;
                     }
                 }
