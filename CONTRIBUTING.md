@@ -1,33 +1,21 @@
 # Contributing
 
-Thanks for taking a look. DualSenseMini is deliberately small - focused
-changes that match the existing style are the easiest to merge.
+Build instructions live in the README (Building from source) - that is the
+single canonical copy. `cargo build --release` must pass without warnings.
 
-## Building
+- Test HID changes with a real DualSense over **both** USB and Bluetooth.
+- Never commit `config.json`, `*.log` files or anything from `target\`.
+  Logs only ever show the last 4 characters of a device id - keep it that way.
+- Keep changes focused and match the surrounding style. Comments explain
+  why, not what.
+- Bugs: use the issue template. Please don't attach `config.json` (it
+  contains your controller's full Bluetooth MAC/serial).
 
-Requires a stable Rust toolchain on Windows:
+## Layout
 
-```
-cargo build --release
-```
-
-The release exe lands in `target\release\`. `ViGEmClient.dll` in the repo
-root is picked up automatically during `cargo run`.
-
-## Guidelines
-
-- Keep the diff focused: one change per pull request, no drive-by
-  reformatting.
-- Match the surrounding code's naming, error handling and comment density.
-  Comments should explain why, not narrate what.
-- No stubs, placeholders or dead flags.
-- `cargo build --release` must pass without warnings.
-- Never commit personal data: `config.json`, `*.log` files and anything
-  from `target\` are gitignored for a reason. Logs only ever show the
-  last 4 characters of a device id - keep it that way.
-- Test with a real DualSense over USB and Bluetooth if you touch HID code.
-
-## Reporting bugs
-
-Use the bug report template on the Issues tab. Please don't attach
-`config.json` (it contains your controller's full Bluetooth MAC/serial).
+- `src/main.rs` - egui UI, tray, device manager
+- `src/hid.rs` - Win32 HID transport, report parsing (kernel
+  `hid-playstation` layouts: USB `0x01`, BT `0x31` full / `0x01` minimal,
+  BT output CRC32 seed `0xA2`), Bluetooth power-off
+- `src/xbox.rs` - ViGEmBus Xbox 360 virtual pad
+- `src/config.rs` - persisted settings (`config.json` beside the exe)

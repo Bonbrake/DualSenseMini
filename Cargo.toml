@@ -2,7 +2,7 @@
 name = "dualsense-mini"
 version = "2.3.0"
 edition = "2021"
-description = "Minimal Windows tray app for Sony DualSense (PS5) controllers: live input and battery readout, LED/deadzone/vibration controls, idle Bluetooth auto-disconnect, and Xbox 360 emulation via ViGEmBus"
+description = "Tiny Windows tray app for DualSense/PS5 pads in Rust - live readout, LED/deadzone/rumble controls, Xbox 360 emulation via ViGEmBus"
 license = "MIT"
 repository = "https://github.com/Bonbrake/DualSenseMini"
 readme = "README.md"
