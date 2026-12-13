@@ -255,50 +255,6 @@ pub fn install_from_zip(zip_path: &Path) -> Result<(), String> {
             rollback(&old_exe, &exe_path);
             if let Some((cur, bak)) = &dll_backup {
                 let _ = std::fs::remove_file(cur);
-               &Path| {
-        let _ = std::fs::remove_file(cur);
-        let _ = std::fs::rename(old, cur);
-    };
-    std::fs::write(&exe_path, &new_exe).map_err(|e| {
-        rollback(&old_exe, &exe_path);
-        format!("write new exe: {e} (previous version restored)")
-    })?;
-    // DLL swap mirrors the exe swap: rename-aside, write new, and on
-    // any later failure remove the (possibly partial) new file BEFORE
-    // renaming the backup back (Windows rename fails onto existing
-    // destinations).
-    let mut dll_backup: Option<(PathBuf, PathBuf)> = None;
-    if let Some(dll) = out.get("ViGEmClient.dll") {
-        let dll_path = exe_dir.join("ViGEmClient.dll");
-        let old_dll = exe_dir.join("ViGEmClient.old.dll");
-        let _ = std::fs::remove_file(&old_dll);
-        let had_dll = dll_path.exists();
-        if had_dll {
-            let _ = std::fs::rename(&dll_path, &old_dll);
-            dll_backup = Some((dll_path.clone(), old_dll));
-        }
-        if let Err(e) = std::fs::write(&dll_path, dll) {
-            match &dll_backup {
-                Some((cur, bak)) => {
-                    let _ = std::fs::remove_file(cur);
-                    let _ = std::fs::rename(bak, cur);
-                }
-                None => {
-                    let _ = std::fs::remove_file(&dll_path);
-                }
-            }
-            rollback(&old_exe, &exe_path);
-            return Err(format!("write new dll: {e} (previous version restored)"));
-        }
-    }
-    std::process::Command::new(&exe_path)
-        .args(std::env::args().skip(1))
-        .env("DUALSENSEMINI_UPDATED", "1")
-        .spawn()
-        .map_err(|e| {
-            rollback(&old_exe, &exe_path);
-            if let Some((cur, bak)) = &dll_backup {
-                let _ = std::fs::remove_file(cur);
                 let _ = std::fs::rename(bak, cur);
             }
             format!("launch new exe: {e} (previous version restored)")
