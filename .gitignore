@@ -1,0 +1,10 @@
+/target/
+*.log
+config.json
+config.json.tmp
+*.pdb
+*.exe
+# Local build logs (contain absolute user paths)
+build*_err.txt
+rust_std*.txt
+*.tmp
