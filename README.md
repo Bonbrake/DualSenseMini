@@ -20,14 +20,14 @@ No profiles, no macros, no network calls.
 
 ## Settings
 
-Global settings apply to all connected pads (up to four); lightbar, player LEDs and Xbox mode are per pad.
+Global settings apply to all connected pads (up to four); lightbar, player LEDs and Xbox 360 mode are per pad. Standard DualSense only - DualSense Edge is not recognised.
 
 | | |
 |---|---|
-| **Live readout** | Sticks, triggers, buttons, touchpad, gyro/accel, battery/charging, measured report rate |
+| **Live readout** | Sticks, triggers, buttons, touchpad, gyro/accel, battery/charging in ~10% steps, measured report rate |
 | **Virtual pad rate cap** | Limits forwarding to the virtual pad only; does not change the pad's own report rate |
 | **Deadzone + vibration cap** | Virtual-pad stick deadzone; rumble cap with test button |
-| **Lightbar + player LEDs** | Colour/brightness and LED toggle, sent independently |
+| **Lightbar + player LEDs** | Color/brightness and LED toggle, sent independently |
 | **Xbox 360 mode** | Optional ViGEmBus emulation; rumble forwarded where supported |
 | **Idle power-off** | Drops the Bluetooth link after N idle minutes (wake with PS); manual button is Bluetooth-only |
 | **Tray + autostart** | Closing parks to tray; Quit exits (and powers off Bluetooth pads) |
@@ -36,7 +36,7 @@ Global settings apply to all connected pads (up to four); lightbar, player LEDs 
 
 Mapping: Square/Cross/Circle/Triangle -> X/A/B/Y, bumpers, analog triggers, sticks, d-pad, Create/Options/PS -> Back/Start/Guide.
 
-Needs the free [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases) and the bundled `ViGEmClient.dll` next to the exe. Without HidHide a game may list both pads - pick the Xbox one in-game, or disable Steam PlayStation input for that game.
+Needs the free [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases) and the bundled `ViGEmClient.dll` next to the exe. Without HidHide a game may list both pads - pick the Xbox 360 pad in-game, or disable Steam PlayStation input for that game. Touchpad, mic, adaptive triggers and HD haptics are not forwarded in Xbox 360 mode.
 
 ## Privacy
 
@@ -46,10 +46,13 @@ Needs the free [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases) 
 
 ## Troubleshooting
 
-- **Battery/motion/touchpad unavailable over Bluetooth** - the pad is in minimal BT mode; check the log line `feature 0x05 ... err=`. USB-C gives full data.
-- **ViGEmBus shows Missing, or Xbox mode fails** - install or repair [the driver](https://github.com/nefarius/ViGEmBus/releases). "Ready" only means the driver file is present; reinstall if connection still fails.
+- **Battery/motion/touchpad unavailable over Bluetooth** - the pad only sends minimal Bluetooth reports; check the log line `feature 0x05 ... err=`. USB-C gives full data. If it persists, update the pad firmware with Sony's Firmware Updater.
+- **ViGEmBus shows Missing, or Xbox 360 mode fails** - install or repair [the driver](https://github.com/nefarius/ViGEmBus/releases). "Ready" only means the driver file is present; reinstall if connection still fails.
 - **`ViGEmClient.dll` not found** - keep the DLL next to the exe (included in the release zip).
 - **App vanished when I closed the window** - it parked in the tray. Click the tray icon to restore; Quit (sidebar/tray menu) exits.
+- **Double-clicking did nothing** - DualSenseMini is already running (single instance); double-clicking again brings its window back. If you cannot find it, check the tray (bottom-right, behind ^).
+- **Game lists two pads / wrong pad works** - pick one path: Xbox 360 mode ON + Steam PlayStation Input OFF for that game, or Xbox mode OFF + let Steam handle the pad. HidHide (optional) can hide the physical pad - whitelist dualsense-mini.exe or this app loses its readout.
+- **Uninstall / move / update** - Quit, turn off Start with Windows (General > Automation) first, then delete or replace the whole folder (exe + ViGEmClient.dll + config.json/dualsense_mini.log beside it); the ViGEmBus driver is separate. Keep the old folder's config.json to keep your settings when updating.
 
 ## Building from source
 

@@ -14,15 +14,18 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Verify tag matches Cargo.toml version
         shell: pwsh
         run: |
           $v = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+          if ((Get-Content CHANGELOG.md -Raw) -notmatch "(?m)^## \[$v\]") { throw "CHANGELOG.md has no [$v] section" }
           if ("v$v" -ne "${{ github.ref_name }}") { throw "Cargo.toml version $v does not match tag ${{ github.ref_name }}" }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build release binary
-        run: cargo build --release
+        run: cargo build --release --locked
       - name: Package release zip
         shell: pwsh
         run: |
@@ -30,7 +33,23 @@ jobs:
           Copy-Item target/release/dualsense-mini.exe stage/
           Copy-Item ViGEmClient.dll, README.md, LICENSE, THIRD_PARTY_NOTICES.md stage/
           Compress-Archive -Path stage/* -DestinationPath "DualSenseMini-${{ github.ref_name }}-windows-x64.zip"
+      - name: Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $zip = "DualSenseMini-${{ github.ref_name }}-windows-x64.zip"
+          if (-not (Test-Path $zip)) { throw "missing $zip" }
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText("SHA256SUMS.txt", "$hash  $zip`n")
+      - name: Extract changelog section for release notes
+        shell: pwsh
+        run: |
+          $v = "${{ github.ref_name }}".TrimStart('v')
+          $text = Get-Content CHANGELOG.md -Raw
+          $esc = [regex]::Escape($v)
+          $m = [regex]::Match($text, "(?ms)^## \[$esc\].*?(?=^## \[|\z)")
+          if (-not $m.Success) { throw "No CHANGELOG section for $v" }
+          Set-Content -Encoding utf8NoBOM release-notes.md $m.Value.Trim()
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "${{ github.ref_name }}" "DualSenseMini-${{ github.ref_name }}-windows-x64.zip" --title "DualSenseMini ${{ github.ref_name }}" --generate-notes
+        run: gh release create "${{ github.ref_name }}" "DualSenseMini-${{ github.ref_name }}-windows-x64.zip" "SHA256SUMS.txt" --title "DualSenseMini ${{ github.ref_name }}" --notes-file release-notes.md

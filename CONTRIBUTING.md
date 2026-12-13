@@ -8,8 +8,9 @@ single canonical copy. `cargo build --release` must pass without warnings.
   Logs only ever show the last 4 characters of a device id - keep it that way.
 - Keep changes focused and match the surrounding style. Comments explain
   why, not what.
-- Bugs: use the issue template. Please don't attach `config.json` (it
-  contains your controller's full Bluetooth MAC/serial).
+- Bugs: prefer the app's Report an issue button (auto-attached diagnostics)
+  or the issue template. Never attach `config.json` (it contains your
+  controller's full Bluetooth MAC/serial).
 
 ## Layout
 

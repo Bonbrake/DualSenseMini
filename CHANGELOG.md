@@ -1,5 +1,29 @@
 # Changelog
 
+## [2.5.0] - 2026-12-13
+
+### Added
+
+- Second launch brings the existing window back, even when parked in the tray
+- Embedded app icon and Windows manifest (version info in Explorer/Task Manager); CI runs tests with locked builds, releases include SHA256SUMS.txt
+- Quit watchdog: the app closes after 5s even if a Bluetooth call hangs during shutdown
+- Power off pad asks for a second press to confirm
+- Focus rings on custom controls; release assets now include SHA256SUMS.txt and notes from this changelog
+
+### Changed
+
+- Adaptive repaint: 250ms heartbeat when idle or parked in the tray instead of 60fps forever
+- Xbox update failures and output-write transitions now appear in the activity log
+- Scan resilience: transient enumeration misses no longer tear down a live pad, failed opens back off for 5s
+- Same-pad collections are deduplicated by MAC/serial tokens as well as device id
+
+### Fixed
+
+- Reset to defaults now keeps per-pad settings as labelled
+- A corrupt config.json is preserved as config.json.bak instead of being overwritten by defaults
+- An unvalidated poll_ms in config.json can no longer freeze Xbox forwarding while the UI shows No cap
+- Log file rotates past ~1 MiB and falls back to the temp folder if the exe folder is unwritable
+
 ## [2.4.0] - 2026-12-13
 
 ### Added
@@ -28,4 +52,4 @@
 
 ### Added
 
-- Initial release: live DualSense readout over USB/Bluetooth, per-pad lightbar/LED/Xbox settings, idle Bluetooth power-off, tray parking, autostart, optional Xbox 360 emulation via ViGEmBus
+- Initial release: live DualSense readout over USB/Bluetooth, per-pad lightbar/LED/Xbox 360 settings, idle Bluetooth power-off, tray parking, autostart, optional Xbox 360 emulation via ViGEmBus

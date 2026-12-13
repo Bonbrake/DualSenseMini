@@ -1,7 +1,8 @@
 [package]
 name = "dualsense-mini"
-version = "2.4.0"
+version = "2.5.0"
 edition = "2021"
+rust-version = "1.76"
 description = "Tiny Windows tray app for DualSense/PS5 pads in Rust - live readout, LED/deadzone/rumble controls, Xbox 360 emulation via ViGEmBus"
 license = "MIT"
 repository = "https://github.com/Bonbrake/DualSenseMini"
@@ -14,6 +15,9 @@ egui = "0.29"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tray-icon = "0.19"
+
+[build-dependencies]
+winresource = "0.1"
 
 [profile.release]
 opt-level = 3

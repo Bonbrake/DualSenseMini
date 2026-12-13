@@ -21,6 +21,7 @@ labels: bug
 - Connected over: Bluetooth / USB-C
 - ViGEmBus driver installed? (the app's General page shows Ready/Missing)
 - DualSenseMini version (shown in General > About):
+- Xbox 360 mode on for this pad? Report type (usb / bt-full / bt-min)? (Windows version is auto-filled if you use the app's Report an issue button.)
 
 **Log excerpt**
 

@@ -5,12 +5,12 @@
 //! USB input 0x01 (64B), BT input 0x31 (78B full) / 0x01 (78B minimal),
 //! USB output 0x02 (63B), BT output 0x31 (78B incl. CRC32 seed 0xA2).
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-pub type Handle = *mut c_void;
-pub const INVALID_HANDLE_VALUE: Handle = -1isize as *mut c_void;
+type Handle = *mut c_void;
+const INVALID_HANDLE_VALUE: Handle = -1isize as *mut c_void;
 
 const GENERIC_READ: u32 = 0x8000_0000;
 const GENERIC_WRITE: u32 = 0x4000_0000;
@@ -33,7 +33,7 @@ const BT_GUID: [u8; 16] = [
 
 #[repr(C)]
 #[derive(Default)]
-pub struct Overlapped {
+struct Overlapped {
     internal: usize,
     internal_high: usize,
     offset: u32,
@@ -61,6 +61,7 @@ extern "system" {
         ovl: *mut Overlapped,
     ) -> i32;
     fn CloseHandle(h: Handle) -> i32;
+    fn FreeLibrary(h: Handle) -> i32;
     fn CancelIoEx(h: Handle, ovl: *const c_void) -> i32;
     fn CreateEventW(attrs: *mut c_void, manual: i32, init: i32, name: *const u16) -> Handle;
     fn ResetEvent(h: Handle) -> i32;
@@ -92,6 +93,12 @@ pub fn load_library(name: &str) -> Option<usize> {
         None
     } else {
         Some(h as usize)
+    }
+}
+
+pub fn free_library(lib: usize) {
+    unsafe {
+        FreeLibrary(lib as Handle);
     }
 }
 
@@ -321,7 +328,7 @@ fn paths_for_guid(guid: &[u8; 16], flags: u32) -> Vec<String> {
     out
 }
 
-pub fn enumerate_hid_paths() -> Vec<String> {
+fn enumerate_hid_paths() -> Vec<String> {
     // HID GUID without PRESENT catches USB pads (ghosts filtered later by a
     // successful open). Live Bluetooth DualSenses only appear under the BT
     // HID service GUID with PRESENT; HID-GUID enumeration misses them here.
@@ -374,10 +381,15 @@ fn attrs_caps(h: usize) -> Option<(HidAttributes, HidCaps)> {
     let mut caps = HidCaps::default();
     let mut preparsed: Handle = std::ptr::null_mut();
     if unsafe { (api.get_preparsed)(h as Handle, &mut preparsed) } != 0 {
+        let ok = unsafe { (api.get_caps)(preparsed, &mut caps) };
         unsafe {
-            (api.get_caps)(preparsed, &mut caps);
             (api.free_preparsed)(preparsed);
         }
+        if ok == 0 {
+            return None;
+        }
+    } else {
+        return None;
     }
     Some((attr, caps))
 }
@@ -415,19 +427,19 @@ fn parse_mac(path: &str) -> Option<String> {
 #[derive(Debug, Clone)]
 pub struct DevInfo {
     pub path: String,
-    pub vid: u16,
-    pub pid: u16,
-    pub usage_page: u16,
-    pub usage: u16,
+    vid: u16,
+    pid: u16,
+    usage_page: u16,
+    usage: u16,
     pub in_len: u16,
-    pub out_len: u16,
-    pub feat_len: u16,
+    out_len: u16,
+    feat_len: u16,
     pub mac: Option<String>,
     pub serial: Option<String>,
     pub bt: bool,
 }
 
-pub fn inspect_path(path: &str) -> Option<DevInfo> {
+fn inspect_path(path: &str) -> Option<DevInfo> {
     let h = open_handle(path, GENERIC_READ | GENERIC_WRITE, false)?;
     let (attr, caps) = match attrs_caps(h) { Some(v) => v, None => { unsafe { CloseHandle(h as Handle); } return None; } };
     let serial = get_serial(h);
@@ -498,15 +510,15 @@ pub const B_CIRCLE: u32 = 1 << 2;
 pub const B_TRIANGLE: u32 = 1 << 3;
 pub const B_L1: u32 = 1 << 4;
 pub const B_R1: u32 = 1 << 5;
-pub const B_L2D: u32 = 1 << 6;
-pub const B_R2D: u32 = 1 << 7;
+const B_L2D: u32 = 1 << 6;
+const B_R2D: u32 = 1 << 7;
 pub const B_CREATE: u32 = 1 << 8;
 pub const B_OPTIONS: u32 = 1 << 9;
 pub const B_L3: u32 = 1 << 10;
 pub const B_R3: u32 = 1 << 11;
 pub const B_PS: u32 = 1 << 12;
-pub const B_TOUCHPAD: u32 = 1 << 13;
-pub const B_MIC: u32 = 1 << 14;
+const B_TOUCHPAD: u32 = 1 << 13;
+const B_MIC: u32 = 1 << 14;
 
 #[derive(Debug, Clone)]
 pub struct InputState {
@@ -517,7 +529,7 @@ pub struct InputState {
     pub l2: u8,
     pub r2: u8,
     pub hat: Option<u8>, // 0=N 1=NE 2=E 3=SE 4=S 5=SW 6=W 7=NW
-    pub buttons: u32,
+    buttons: u32,
     pub gyro: [i16; 3],
     pub accel: [i16; 3],
     pub touch: Option<(u16, u16)>,
@@ -550,7 +562,7 @@ impl Default for InputState {
 }
 
 impl InputState {
-    pub fn is_active(&self) -> bool {
+    fn is_active(&self) -> bool {
         if self.buttons != 0 || self.touch.is_some() || self.hat.is_some() {
             return true;
         }
@@ -592,7 +604,7 @@ fn decode_buttons(b0: u8, b1: u8, b2: u8) -> (Option<u8>, u32) {
     (hat, m)
 }
 
-pub fn parse_report(data: &[u8]) -> InputState {
+fn parse_report(data: &[u8]) -> InputState {
     let mut st = InputState::default();
     if data.is_empty() {
         return st;
@@ -615,7 +627,7 @@ pub fn parse_report(data: &[u8]) -> InputState {
         st.hat = hat;
         st.buttons = m;
         return st;
-    } else if rid == 0x01 {
+    } else if rid == 0x01 && n >= 11 {
         st.fmt = "usb";
         b = 1;
     } else {
@@ -631,7 +643,7 @@ pub fn parse_report(data: &[u8]) -> InputState {
     let (hat, m) = decode_buttons(data[b + 7], data[b + 8], data[b + 9]);
     st.hat = hat;
     st.buttons = m;
-    if n >= b + 26 {
+    if n >= b + 27 {
         st.gyro = [i16le(data, b + 15), i16le(data, b + 17), i16le(data, b + 19)];
         st.accel = [i16le(data, b + 21), i16le(data, b + 23), i16le(data, b + 25)];
     }
@@ -679,7 +691,7 @@ const FLAG1_PLAYER_INDICATOR: u8 = 0x10;
 const FLAG2_LIGHTBAR_SETUP: u8 = 0x02;
 const LIGHTBAR_SETUP_LIGHT_OUT: u8 = 0x02;
 
-pub fn build_output_common(
+fn build_output_common(
     motor_left: u8,
     motor_right: u8,
     led_brightness_pct: u32,
@@ -706,7 +718,7 @@ pub fn build_output_common(
     c
 }
 
-pub fn bt_crc32(data: &[u8]) -> u32 {
+fn bt_crc32(data: &[u8]) -> u32 {
     // Kernel hid-playstation: crc32_le(0xFFFFFFFF, &[0xA2]) then
     // ~crc32_le(crc, data). Linux crc32_le is raw reflected CRC.
     fn raw(mut crc: u32, data: &[u8]) -> u32 {
@@ -721,7 +733,7 @@ pub fn bt_crc32(data: &[u8]) -> u32 {
     !raw(raw(0xFFFF_FFFF, &[0xA2]), data)
 }
 
-pub fn build_output_report(bt: bool, seq: u8, common: &[u8; 47]) -> Vec<u8> {
+fn build_output_report(bt: bool, seq: u8, common: &[u8; 47]) -> Vec<u8> {
     if bt {
         let mut buf = vec![0u8; 78];
         buf[0] = 0x31;
@@ -756,7 +768,7 @@ fn bt_disconnect_fn() -> Option<FnBtDisconnect> {
     })
 }
 
-pub fn bluetooth_disconnect(mac_hex: &str) -> (bool, u32) {
+fn bluetooth_disconnect(mac_hex: &str) -> (bool, u32) {
     let Some(f) = bt_disconnect_fn() else {
         return (false, last_error());
     };
@@ -787,7 +799,7 @@ fn bt_set_service_fn() -> Option<FnBtSetService> {
 
 /// Enable/disable a Bluetooth service on a paired device. Disabling the
 /// HIDP service ({00001124-...}) drops the HID link; the pad powers down.
-pub fn bluetooth_set_service_state(mac_hex: &str, enable: bool) -> (bool, u32) {
+fn bluetooth_set_service_state(mac_hex: &str, enable: bool) -> (bool, u32) {
     let Some(f) = bt_set_service_fn() else {
         return (false, last_error());
     };
@@ -823,7 +835,7 @@ fn bt_radio_fns() -> Option<(FnFindFirstRadio, FnFindRadioClose)> {
 /// The legacy BluetoothDisconnectDevice/SetServiceState APIs fail on this
 /// Win11 TP-Link stack (ERROR_INVALID_HANDLE / ERROR_BAD_CONFIGURATION);
 /// the radio IOCTL drops the link and the pad powers down. Verified live.
-pub fn bluetooth_ioctl_disconnect(mac_hex: &str) -> (bool, u32) {
+fn bluetooth_ioctl_disconnect(mac_hex: &str) -> (bool, u32) {
     let Some((find_first, find_close)) = bt_radio_fns() else {
         return (false, last_error());
     };
@@ -834,7 +846,16 @@ pub fn bluetooth_ioctl_disconnect(mac_hex: &str) -> (bool, u32) {
     let mut radio: usize = 0;
     let find_handle = unsafe { find_first(&params_size, &mut radio) };
     if find_handle == 0 || radio == 0 {
-        return (false, last_error());
+        let err = last_error();
+        unsafe {
+            if radio != 0 {
+                CloseHandle(radio as Handle);
+            }
+            if find_handle != 0 {
+                find_close(find_handle);
+            }
+        }
+        return (false, err);
     }
     let in_buf = addr.to_le_bytes();
     let mut returned: u32 = 0;
@@ -850,8 +871,9 @@ pub fn bluetooth_ioctl_disconnect(mac_hex: &str) -> (bool, u32) {
             std::ptr::null_mut(),
         )
     };
-    let err = last_error();
+    let err = if ioctl_ok != 0 { 0 } else { last_error() };
     unsafe {
+        CloseHandle(radio as Handle);
         find_close(find_handle);
     }
     (ioctl_ok != 0, err)
@@ -860,21 +882,41 @@ pub fn bluetooth_ioctl_disconnect(mac_hex: &str) -> (bool, u32) {
 // ---------- live device ----------
 pub struct DualSenseHid {
     pub info: DevInfo,
-    pub dev_id: String,
+    dev_id: String,
     read_h: Mutex<Option<usize>>,
     write_h: Mutex<Option<usize>>,
     stop: Arc<AtomicBool>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
-    pub state: Arc<Mutex<InputState>>,
-    pub hz_milli: Arc<AtomicU64>,
+    state: Arc<Mutex<InputState>>,
+    hz_milli: Arc<AtomicU64>,
     alive: Arc<AtomicBool>,
     pub last_active_ms: Arc<AtomicU64>,
     write_lock: Mutex<()>,
     seq: Mutex<u8>,
     bufsize: usize,
     log: Arc<dyn Fn(String) + Send + Sync>,
-    write_reported: AtomicBool,
+    write_reported: AtomicU8,
     write_evt: Mutex<Option<usize>>,
+    closed: AtomicBool,
+    closing: AtomicBool,
+}
+
+/// Ensures the reader event handle is closed and `alive` is cleared on
+/// every exit path, including panic unwinds through the loop.
+struct ReaderCleanup {
+    alive: Arc<AtomicBool>,
+    evt: usize,
+}
+
+impl Drop for ReaderCleanup {
+    fn drop(&mut self) {
+        self.alive.store(false, Ordering::Relaxed);
+        if self.evt != 0 {
+            unsafe {
+                CloseHandle(self.evt as Handle);
+            }
+        }
+    }
 }
 
 impl DualSenseHid {
@@ -882,7 +924,7 @@ impl DualSenseHid {
         info.mac
             .clone()
             .or_else(|| info.serial.clone())
-            .unwrap_or_else(|| info.path[info.path.len().saturating_sub(24)..].to_string())
+            .unwrap_or_else(|| info.path.clone())
     }
 
     pub fn open(
@@ -892,7 +934,9 @@ impl DualSenseHid {
     ) -> Result<Arc<Self>, String> {
         let bt = info.bt;
         let dev_id = Self::dev_id_of(&info);
-        let bufsize = std::cmp::max(info.in_len as usize, if bt { 78 } else { 64 });
+        // 78 covers BT full reports even if caps/path classify the pad
+        // as USB; ReadFile returns the real byte count for USB anyway.
+        let bufsize = std::cmp::max(info.in_len as usize, 78);
         let read_h = open_handle(&info.path, GENERIC_READ | GENERIC_WRITE, true)
             .ok_or_else(|| format!("CreateFile(read) failed err={}", last_error()))?;
         let write_h = open_handle(&info.path, GENERIC_WRITE, false);
@@ -914,8 +958,10 @@ impl DualSenseHid {
             seq: Mutex::new(0),
             bufsize,
             log: log.clone(),
-            write_reported: AtomicBool::new(false),
+            write_reported: AtomicU8::new(0),
             write_evt: Mutex::new(None),
+            closed: AtomicBool::new(false),
+            closing: AtomicBool::new(false),
         });
         if bt {
             dev.upgrade_bt_stream(&log);
@@ -973,17 +1019,27 @@ impl DualSenseHid {
     ) {
         let rh = match *self.read_h.lock().unwrap() {
             Some(h) => h,
-            None => return,
+            None => {
+                self.alive.store(false, Ordering::Relaxed);
+                return;
+            }
         } as Handle;
         let evt = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, std::ptr::null()) };
-        if evt.is_null() {
+        if evt.is_null() || evt == INVALID_HANDLE_VALUE {
             log("CreateEvent failed".to_string());
             self.alive.store(false, Ordering::Relaxed);
             return;
         }
+        let _cleanup = ReaderCleanup {
+            alive: self.alive.clone(),
+            evt: evt as usize,
+        };
         let mut buf = vec![0u8; self.bufsize];
         let mut win_start = Instant::now();
         let mut win_count: u64 = 0;
+        let mut stop_err: u32 = 0;
+        let mut gor_logged = false;
+        let mut cb_panic_logged = false;
         'outer: while !self.stop.load(Ordering::Relaxed) {
             unsafe {
                 ResetEvent(evt);
@@ -1007,10 +1063,17 @@ impl DualSenseHid {
                 nre = if unsafe { GetOverlappedResult(rh, &ovl, &mut readn, 0) } != 0 {
                     readn as usize
                 } else {
+                    if !gor_logged {
+                        gor_logged = true;
+                        let e = last_error();
+                        log(format!("sync read count failed err={e} (skipping report)"));
+                    }
                     0 // unknown count: skip rather than parse a stale buffer
                 };
             } else {
-                if last_error() != ERROR_IO_PENDING {
+                let pending_err = last_error();
+                if pending_err != ERROR_IO_PENDING {
+                    stop_err = pending_err;
                     break;
                 }
                 loop {
@@ -1030,6 +1093,11 @@ impl DualSenseHid {
                 }
                 let mut readn: u32 = 0;
                 if unsafe { GetOverlappedResult(rh, &ovl, &mut readn, 0) } == 0 {
+                    if !gor_logged {
+                        gor_logged = true;
+                        let e = last_error();
+                        log(format!("pending read failed err={e} (retrying)"));
+                    }
                     // Reap before leaving so ovl/buf are never freed under
                     // a read the kernel may still own.
                     unsafe {
@@ -1048,6 +1116,9 @@ impl DualSenseHid {
                 continue;
             }
             let st = parse_report(&buf[..nre]);
+            if st.fmt == "unknown" {
+                continue;
+            }
             {
                 let mut s = self.state.lock().unwrap();
                 *s = st.clone();
@@ -1065,14 +1136,16 @@ impl DualSenseHid {
                 win_count = 0;
             }
             if let Some(cb) = &on_state {
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cb(&st)));
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cb(&st))).is_err()
+                    && !cb_panic_logged
+                {
+                    cb_panic_logged = true;
+                    log("input callback panicked (forwarding/output may be interrupted)".to_string());
+                }
             }
         }
-        unsafe {
-            CloseHandle(evt);
-        }
-        self.alive.store(false, Ordering::Relaxed);
-        log(format!("reader stopped for {}", short_id(&self.dev_id)));
+        log(format!("reader stopped for {} err={stop_err}", short_id(&self.dev_id)));
+        // _cleanup drops here: closes the event and clears alive.
     }
 
     pub fn snapshot_state(&self) -> InputState {
@@ -1125,6 +1198,9 @@ impl DualSenseHid {
         let mut buf = vec![0u8; out_len];
         buf[..report.len()].copy_from_slice(&report);
         let _guard = self.write_lock.lock().unwrap();
+        if self.closed.load(Ordering::Relaxed) {
+            return false;
+        }
         if let Some(wh) = *self.write_h.lock().unwrap() {
             let mut written: u32 = 0;
             let ok = unsafe {
@@ -1143,13 +1219,17 @@ impl DualSenseHid {
         }
         let rh = match *self.read_h.lock().unwrap() {
             Some(h) => h,
-            None => return false,
+            None => {
+                self.report_write_result(false, "no-read-handle");
+                return false;
+            }
         };
         let evt = {
             let mut g = self.write_evt.lock().unwrap();
             if g.is_none() {
                 let e = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, std::ptr::null()) };
                 if e.is_null() || e == INVALID_HANDLE_VALUE {
+                    self.report_write_result(false, "create-event");
                     return false;
                 }
                 *g = Some(e as usize);
@@ -1175,6 +1255,12 @@ impl DualSenseHid {
             written2 as usize >= report.len()
         } else if last_error() == ERROR_IO_PENDING {
             if unsafe { WaitForSingleObject(evt, 100) } != 0 {
+                // Reap the pending write before buf/ovl are freed.
+                unsafe {
+                    CancelIoEx(rh as Handle, &ovl as *const Overlapped as *const c_void);
+                    let mut n: u32 = 0;
+                    let _ = GetOverlappedResult(rh as Handle, &ovl, &mut n, 1);
+                }
                 false
             } else {
                 let mut n: u32 = 0;
@@ -1189,11 +1275,15 @@ impl DualSenseHid {
     }
 
     fn report_write_result(&self, ok: bool, path: &str) {
-        if !self.write_reported.swap(true, Ordering::Relaxed) {
+        // Edge-triggered: log only on ok<->fail transitions (0=unreported,
+        // 1=ok, 2=fail), so a later failure after an early success - and
+        // recovery after a failure - are both visible exactly once.
+        let new = if ok { 1 } else { 2 };
+        if self.write_reported.swap(new, Ordering::Relaxed) != new {
             if ok {
                 (self.log)(format!("output write ok via {path}"));
             } else {
-                (self.log)("output write FAILED on both paths".to_string());
+                (self.log)("output write failed on both paths".to_string());
             }
         }
     }
@@ -1206,17 +1296,27 @@ impl DualSenseHid {
         let disconnected = match &mac {
             Some(mac) => {
                 let (ok, err) = bluetooth_ioctl_disconnect(mac);
-                (self.log)(format!("power_off {}: ioctl_disconnect ok={ok} err={err}", short_id(mac)));
+                (self.log)(format!("power off {}: ioctl_disconnect ok={ok} err={err}", short_id(mac)));
                 if ok {
                     true
                 } else {
                     let (a, a_err) = bluetooth_disconnect(mac);
-                    let (b, b_err) = bluetooth_set_service_state(mac, false);
-                    (self.log)(format!(
-                        "power_off {}: bt_disconnect ok={a} err={a_err}, set_service_off ok={b} err={b_err}",
-                        short_id(mac)
-                    ));
-                    a || b
+                    if a {
+                        // Disconnect succeeded: leave the HID service
+                        // enabled (disabling it is a persistent side effect).
+                        (self.log)(format!(
+                            "power off {}: bt_disconnect ok={a} err={a_err} (service left enabled)",
+                            short_id(mac)
+                        ));
+                        true
+                    } else {
+                        let (b, b_err) = bluetooth_set_service_state(mac, false);
+                        (self.log)(format!(
+                            "power off {}: bt_disconnect ok={a} err={a_err}, set_service_off ok={b} err={b_err}",
+                            short_id(mac)
+                        ));
+                        b
+                    }
                 }
             }
             None => false,
@@ -1226,6 +1326,17 @@ impl DualSenseHid {
     }
 
     pub fn close(&self) {
+        // Single-claim: concurrent closers (manager + Drop) must not
+        // race handle teardown; later calls are no-ops. The drain
+        // barrier waits for any in-flight send_common to finish before
+        // handles are closed underneath it (not held across the join).
+        if self.closing.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.closed.store(true, Ordering::Relaxed);
+        {
+            let _g = self.write_lock.lock().unwrap();
+        }
         self.stop.store(true, Ordering::SeqCst);
         if let Some(h) = *self.read_h.lock().unwrap() {
             unsafe {
@@ -1233,7 +1344,10 @@ impl DualSenseHid {
             }
         }
         if let Some(t) = self.thread.lock().unwrap().take() {
-            let _ = t.join();
+            // Drop can run on the reader thread itself; never join self.
+            if t.thread().id() != std::thread::current().id() {
+                let _ = t.join();
+            }
         }
         if let Some(h) = self.read_h.lock().unwrap().take() {
             unsafe {

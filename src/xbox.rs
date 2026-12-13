@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-pub const VIGEM_ERROR_NONE: u32 = 0x2000_0000;
+pub(crate) const VIGEM_ERROR_NONE: u32 = 0x2000_0000;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -63,9 +63,14 @@ fn dll_candidates() -> Vec<PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             v.push(dir.join("ViGEmClient.dll"));
+            // Dev-only layouts (repo root under target\, arbitrary cwd):
+            // compiled out of release builds so a shipped exe can never
+            // be steered to a stray DLL by its launch directory.
+            #[cfg(debug_assertions)]
             v.push(dir.join("..").join("..").join("ViGEmClient.dll"));
         }
     }
+    #[cfg(debug_assertions)]
     if let Ok(cwd) = std::env::current_dir() {
         v.push(cwd.join("ViGEmClient.dll"));
     }
@@ -79,40 +84,59 @@ fn load_api() -> Result<&'static VigemApi, String> {
         return Ok(api);
     }
     // Only a successful load is cached: if the DLL is copied in after a
-    // failed toggle, the next attempt must be able to retry.
-    let mut lib: Option<usize> = None;
+    // failed toggle, the next attempt must be able to retry. Each
+    // candidate is tried in full: a loadable but incomplete DLL does
+    // not block trying the remaining candidates.
+    fn resolve(lib: usize) -> Option<VigemApi> {
+        let need = |name: &str| hid::get_proc(lib, name);
+        let register_notif = ["vigem_target_x360_register_notification", "vigem_target_register_notification", "vigem_register_notification", "vigem_target_set_notification"]
+            .iter()
+            .filter_map(|n| hid::get_proc(lib, n))
+            .next()
+            .map(hid::transmute_fn);
+        Some(VigemApi {
+            alloc: hid::transmute_fn(need("vigem_alloc")?),
+            free: hid::transmute_fn(need("vigem_free")?),
+            connect: hid::transmute_fn(need("vigem_connect")?),
+            target_alloc: hid::transmute_fn(need("vigem_target_x360_alloc")?),
+            target_free: hid::transmute_fn(need("vigem_target_free")?),
+            target_add: hid::transmute_fn(need("vigem_target_add")?),
+            target_remove: hid::transmute_fn(need("vigem_target_remove")?),
+            update: hid::transmute_fn(need("vigem_target_x360_update")?),
+            register_notif,
+        })
+    }
+    let mut saw_incomplete = false;
     for cand in dll_candidates() {
         if cand.exists() {
-            if let Some(h) = hid::load_library(&cand.to_string_lossy()) {
-                lib = Some(h);
-                break;
+            if let Some(lib) = hid::load_library(&cand.to_string_lossy()) {
+                if let Some(api) = resolve(lib) {
+                    return Ok(API.get_or_init(|| api));
+                }
+                // Incomplete candidate: release its refcount before
+                // trying the next one (success keeps the module loaded
+                // for the cached function pointers above).
+                hid::free_library(lib);
+                saw_incomplete = true;
             }
         }
     }
-    if lib.is_none() {
-        lib = hid::load_library("ViGEmClient.dll");
+    // Bare-name fallback re-enters the full DLL search order (incl.
+    // cwd/PATH); debug-only, since the candidates above already cover
+    // the bundled exe-dir DLL and System32 installs in release builds.
+    #[cfg(debug_assertions)]
+    if let Some(lib) = hid::load_library("ViGEmClient.dll") {
+        if let Some(api) = resolve(lib) {
+            return Ok(API.get_or_init(|| api));
+        }
+        hid::free_library(lib);
+        saw_incomplete = true;
     }
-    let lib = lib.ok_or_else(|| "ViGEmClient.dll not found (next to exe, project root, or System32)".to_string())?;
-    let need = |name: &str| -> Result<usize, String> {
-        hid::get_proc(lib, name).ok_or_else(|| format!("ViGEmClient export missing: {name}"))
-    };
-    let register_notif = ["vigem_target_x360_register_notification", "vigem_target_register_notification", "vigem_register_notification", "vigem_target_set_notification"]
-        .iter()
-        .filter_map(|n| hid::get_proc(lib, n))
-        .next()
-        .map(hid::transmute_fn);
-    let api = VigemApi {
-        alloc: hid::transmute_fn(need("vigem_alloc")?),
-        free: hid::transmute_fn(need("vigem_free")?),
-        connect: hid::transmute_fn(need("vigem_connect")?),
-        target_alloc: hid::transmute_fn(need("vigem_target_x360_alloc")?),
-        target_free: hid::transmute_fn(need("vigem_target_free")?),
-        target_add: hid::transmute_fn(need("vigem_target_add")?),
-        target_remove: hid::transmute_fn(need("vigem_target_remove")?),
-        update: hid::transmute_fn(need("vigem_target_x360_update")?),
-        register_notif,
-    };
-    Ok(API.get_or_init(|| api))
+    Err(if saw_incomplete {
+        "ViGEmClient.dll found but a required export is missing".to_string()
+    } else {
+        "ViGEmClient.dll not found (next to exe, project root, or System32)".to_string()
+    })
 }
 
 struct RumbleHolder {
@@ -129,7 +153,10 @@ unsafe extern "system" fn notif_trampoline(
 ) {
     if !user.is_null() {
         let holder = &*(user as *const RumbleHolder);
-        (holder.cb)(large, small);
+        // A panicking callback must never unwind across the FFI boundary.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (holder.cb)(
+            large, small,
+        )));
     }
 }
 
@@ -138,8 +165,7 @@ pub struct XboxSink {
     client: *mut c_void,
     target: *mut c_void,
     // Owned for its lifetime only: ViGEm calls back through this pointer.
-    #[allow(dead_code)]
-    holder: Box<RumbleHolder>,
+    _holder: Box<RumbleHolder>,
     warning: Option<String>,
 }
 
@@ -196,7 +222,7 @@ impl XboxSink {
             api,
             client,
             target,
-            holder,
+            _holder: holder,
             warning,
         })
     }
@@ -207,9 +233,9 @@ impl XboxSink {
         self.warning.as_deref()
     }
 
-    pub fn send(&self, st: &InputState, deadzone_pct: u32) {
+    pub fn send(&self, st: &InputState, deadzone_pct: u32) -> u32 {
         if self.target.is_null() {
-            return;
+            return 0;
         }
         let dz = (deadzone_pct.min(50) as f32) / 100.0;
         let axis = |v: u8| -> f32 { ((v as f32 - 127.5) / 127.5).clamp(-1.0, 1.0) };
@@ -253,13 +279,16 @@ impl XboxSink {
             right_x: (rx * 32767.0).round() as i16,
             right_y: (-ry * 32767.0).round() as i16,
         };
-        let _ = unsafe { (self.api.update)(self.client, self.target, &report) };
+        unsafe { (self.api.update)(self.client, self.target, &report) }
     }
 
     pub fn disconnect(&mut self) {
         if !self.target.is_null() {
             unsafe {
-                let _ = (self.api.target_remove)(self.client, self.target);
+                let rc = (self.api.target_remove)(self.client, self.target);
+                if !ok_code(rc) {
+                    crate::try_log_file(&format!("vigem target remove failed: 0x{rc:08X}"));
+                }
                 (self.api.target_free)(self.target);
             }
             self.target = std::ptr::null_mut();

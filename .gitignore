@@ -8,3 +8,6 @@ config.json.tmp
 build*_err.txt
 rust_std*.txt
 *.tmp
+config.json.bak
+stage/
+*.zip
