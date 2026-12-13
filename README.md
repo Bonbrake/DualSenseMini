@@ -6,23 +6,30 @@ No profiles, no macros, no network calls.
 [![Release](https://img.shields.io/github/v/release/Bonbrake/DualSenseMini)](https://github.com/Bonbrake/DualSenseMini/releases/latest)
 ![CI](https://github.com/Bonbrake/DualSenseMini/actions/workflows/ci.yml/badge.svg)
 
-[Download](https://github.com/Bonbrake/DualSenseMini/releases/latest) - [Settings](#settings) - [Xbox 360 mode](#xbox-360-mode) - [Troubleshooting](#troubleshooting) - [Build from source](#building-from-source)
+[Download and connect](#download-and-connect) - [Day to day](#day-to-day) - [Settings](#settings) - [Xbox 360 mode](#xbox-360-mode) - [Troubleshooting](#troubleshooting) - [Build from source](#building-from-source)
 
-## Quick start
+![The General page: connected pads, rate/deadzone/vibration settings, and automation](docs/screenshot.png)
 
-1. Download the latest release zip from [Releases](https://github.com/Bonbrake/DualSenseMini/releases/latest).
-2. Unzip it and keep `dualsense-mini.exe` and `ViGEmClient.dll` in the same folder.
-3. Run the exe, connect your pad (Bluetooth pairing or USB-C), and press the PS button.
+## Download and connect
+
+1. Download the zip from [Releases](https://github.com/Bonbrake/DualSenseMini/releases/latest) and unzip it somewhere permanent.
+2. Keep `dualsense-mini.exe` and `ViGEmClient.dll` together in that folder.
+3. Run the exe. Pair your DualSense in Windows Bluetooth settings (hold PS + Create) or plug in USB-C, then press PS.
+4. Click your pad in the sidebar - its live readout appears there (sticks, buttons, battery, and more).
 
 > Unsigned build: if SmartScreen blocks it, choose **More info -> Run anyway**.
 
-![DualSenseMini](docs/screenshot.png)
+Needs Windows 10/11 (64-bit) and a standard DualSense (DualSense Edge is not recognized). Portable - about 12 MB, no installer.
+
+## Day to day
+
+- **Close window = tray.** The app keeps running in the system tray (bottom-right, behind ^). Click the tray icon to bring the window back - or just double-click the exe again.
+- **Quit** (sidebar button, or right-click the tray icon -> Quit) exits - and powers off your Bluetooth pads.
+- **Settings stick per pad** for lightbar and Xbox mode; global ones (rate cap, deadzone, vibration, idle timer) apply to all pads.
 
 ## Settings
 
-Global settings apply to all connected pads (up to four); lightbar, player LEDs and Xbox 360 mode are per pad. Standard DualSense only - DualSense Edge is not recognised.
-
-| | |
+| Setting | What it does |
 |---|---|
 | **Live readout** | Sticks, triggers, buttons, touchpad, gyro/accel, battery/charging in ~10% steps, measured report rate |
 | **Virtual pad rate cap** | Limits forwarding to the virtual pad only; does not change the pad's own report rate |
@@ -34,9 +41,9 @@ Global settings apply to all connected pads (up to four); lightbar, player LEDs 
 
 ## Xbox 360 mode
 
-Mapping: Square/Cross/Circle/Triangle -> X/A/B/Y, bumpers, analog triggers, sticks, d-pad, Create/Options/PS -> Back/Start/Guide.
+Mapping: Square/Cross/Circle/Triangle -> X/A/B/Y, bumpers, analog triggers, sticks, d-pad, Create/Options/PS -> Back/Start/Guide. Touchpad, mic, adaptive triggers and HD haptics are not forwarded.
 
-Needs the free [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases) and the bundled `ViGEmClient.dll` next to the exe. Without HidHide a game may list both pads - pick the Xbox 360 pad in-game, or disable Steam PlayStation input for that game. Touchpad, mic, adaptive triggers and HD haptics are not forwarded in Xbox 360 mode.
+Needs the free [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases) and the bundled `ViGEmClient.dll` next to the exe. Without HidHide a game may list both pads - pick the Xbox 360 pad in-game, or disable Steam PlayStation input for that game.
 
 ## Privacy
 
@@ -51,8 +58,8 @@ Needs the free [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases) 
 - **`ViGEmClient.dll` not found** - keep the DLL next to the exe (included in the release zip).
 - **App vanished when I closed the window** - it parked in the tray. Click the tray icon to restore; Quit (sidebar/tray menu) exits.
 - **Double-clicking did nothing** - DualSenseMini is already running (single instance); double-clicking again brings its window back. If you cannot find it, check the tray (bottom-right, behind ^).
-- **Pad never appears / fifth pad missing** - Pair in Windows Bluetooth settings or plug in USB-C, then press PS; only four pads are shown - a fifth appears when a connected pad disconnects.
 - **Game lists two pads / wrong pad works** - pick one path: Xbox 360 mode ON + Steam PlayStation Input OFF for that game, or Xbox mode OFF + let Steam handle the pad. HidHide (optional) can hide the physical pad - whitelist dualsense-mini.exe or this app loses its readout.
+- **Pad never appears / fifth pad missing** - Pair in Windows Bluetooth settings or plug in USB-C, then press PS; only four pads are shown - a fifth appears when a connected pad disconnects.
 - **Uninstall / move / update** - Quit, turn off Start with Windows (General > Automation) first, then delete or replace the whole folder (exe + ViGEmClient.dll + config.json/dualsense_mini.log beside it); the ViGEmBus driver is separate. Keep the old folder's config.json to keep your settings when updating. Updates are manual - the app never checks online.
 
 ## Building from source
