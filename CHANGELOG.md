@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- `scripts/install.ps1`: installs the release build to `%LOCALAPPDATA%\Programs\DualSenseMini` and repairs the Start Menu/taskbar shortcuts and the autostart path after `cargo clean` or a repo move
+
 ## [2.9.0] - 2026-12-13
 
 ### Added

@@ -59,6 +59,7 @@ Needs the free [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases) 
 - **ViGEmBus shows Missing, or Xbox 360 mode fails** - install or repair [the driver](https://github.com/nefarius/ViGEmBus/releases). "Ready" only means the driver file is present; reinstall if connection still fails.
 - **`ViGEmClient.dll` not found** - keep the DLL next to the exe (included in the release zip).
 - **App vanished when I closed the window** - it parked in the tray. Click the tray icon to restore; Quit (sidebar/tray menu) exits.
+- **Taskbar shortcut does nothing (or its icon went blank)** - the pin pointed at a build output such as `target\debug\dualsense-mini.exe`, deleted by `cargo clean` or a folder move. Run `scripts\install.ps1` from a clone to reinstall to a permanent folder and repair the pin, or re-pin the installed exe under `%LOCALAPPDATA%\Programs\DualSenseMini`.
 - **Double-clicking did nothing** - DualSenseMini is already running (single instance); double-clicking again brings its window back. If you cannot find it, check the tray (bottom-right, behind ^).
 - **Game lists two pads / wrong pad works** - pick one path: Xbox 360 mode ON + Steam PlayStation Input OFF for that game, or Xbox mode OFF + let Steam handle the pad. HidHide (optional) can hide the physical pad - whitelist dualsense-mini.exe or this app loses its readout.
 - **Pad never appears / fifth pad missing** - Pair in Windows Bluetooth settings or plug in USB-C, then press PS; only four pads are shown - a fifth appears when a connected pad disconnects.
@@ -73,6 +74,8 @@ target\release\dualsense-mini.exe
 ```
 
 `cargo run` finds the DLL in the repo root automatically. See [CONTRIBUTING](CONTRIBUTING.md).
+
+To install a release build for day-to-day use, run `scripts\install.ps1` (add `-SkipBuild` to reuse the build in `target\release`). It copies the exe and `ViGEmClient.dll` to `%LOCALAPPDATA%\Programs\DualSenseMini`, creates a Start Menu shortcut, and repairs a taskbar pin or autostart entry that pointed at a deleted build output - re-run it after `cargo clean` or moving the repo. Quit a running copy first (tray icon -> Quit).
 
 ## License
 
