@@ -982,9 +982,9 @@ struct App {
 fn card(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::default()
         .fill(CARD_BG)
-        .rounding(egui::Rounding::same(10.0))
+        .corner_radius(egui::CornerRadius::same(10))
         .stroke(egui::Stroke::new(1.0_f32, SEPARATOR))
-        .inner_margin(egui::Margin::symmetric(16.0, 6.0))
+        .inner_margin(egui::Margin::symmetric(16, 6))
         .show(ui, body);
 }
 
@@ -1021,12 +1021,13 @@ fn apple_toggle(ui: &mut egui::Ui, on: &mut bool) -> bool {
     };
     let track = mix(TOGGLE_OFF_BG, APP_GREEN);
     let p = ui.painter();
-    p.rect_filled(rect, egui::Rounding::same(15.5), track);
+    p.rect_filled(rect, egui::CornerRadius::same(16), track);
     if resp.has_focus() {
         p.rect_stroke(
             rect,
-            egui::Rounding::same(15.5),
+            egui::CornerRadius::same(16),
             egui::Stroke::new(2.0_f32, TEXT1),
+            egui::StrokeKind::Middle,
         );
     }
     let cx = rect.left() + 2.0 + 13.5 + t * 20.0;
@@ -1063,9 +1064,9 @@ fn segmented(ui: &mut egui::Ui, opts: &[&str], sel: &mut usize) -> bool {
     let mut changed = false;
     egui::Frame::default()
         .fill(TRACK_BG)
-        .rounding(egui::Rounding::same(8.0))
+        .corner_radius(egui::CornerRadius::same(8))
         .stroke(egui::Stroke::new(1.0_f32, SEPARATOR))
-        .inner_margin(egui::Margin::same(2.0))
+        .inner_margin(egui::Margin::same(2))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
@@ -1078,7 +1079,7 @@ fn segmented(ui: &mut egui::Ui, opts: &[&str], sel: &mut usize) -> bool {
                             .color(if on { TEXT1 } else { TEXT2 }),
                     )
                     .fill(if on { SEG_SEL } else { Color32::TRANSPARENT })
-                    .rounding(egui::Rounding::same(6.0))
+                    .corner_radius(egui::CornerRadius::same(6))
                     .stroke(egui::Stroke::NONE)
                     .min_size(egui::vec2(w, 24.0));
                     if ui.add(btn).clicked() {
@@ -1140,8 +1141,9 @@ fn battery_capsule(ui: &mut egui::Ui, pct: Option<u8>, charging: bool) {
         // no battery (minimal Bluetooth mode).
         ui.painter().rect_stroke(
             egui::Rect::from_min_size(rect.min, egui::vec2(25.0, 13.0)),
-            egui::Rounding::same(3.5),
+            egui::CornerRadius::same(4),
             egui::Stroke::new(1.0_f32, TEXT3),
+            egui::StrokeKind::Middle,
         );
         return;
     };
@@ -1157,14 +1159,15 @@ fn battery_capsule(ui: &mut egui::Ui, pct: Option<u8>, charging: bool) {
     let pnt = ui.painter();
     pnt.rect_stroke(
         egui::Rect::from_min_size(rect.min, egui::vec2(25.0, 13.0)),
-        egui::Rounding::same(3.5),
+        egui::CornerRadius::same(4),
         egui::Stroke::new(1.0_f32, TEXT2),
+        egui::StrokeKind::Middle,
     );
     let nub = egui::Rect::from_min_size(
         egui::pos2(rect.min.x + 25.5, rect.min.y + 4.0),
         egui::vec2(2.0, 5.0),
     );
-    pnt.rect_filled(nub, egui::Rounding::same(1.0), TEXT2);
+    pnt.rect_filled(nub, egui::CornerRadius::same(1), TEXT2);
     let inner_w = 21.0 * (p as f32 / 100.0);
     if inner_w > 0.5 {
         pnt.rect_filled(
@@ -1172,7 +1175,7 @@ fn battery_capsule(ui: &mut egui::Ui, pct: Option<u8>, charging: bool) {
                 egui::pos2(rect.min.x + 2.0, rect.min.y + 2.0),
                 egui::vec2(inner_w, 9.0),
             ),
-            egui::Rounding::same((inner_w / 2.0).min(2.0)),
+            egui::CornerRadius::same(((inner_w / 2.0).min(2.0)).round() as u8),
             color,
         );
     }
@@ -1207,8 +1210,8 @@ impl App {
         visuals.selection.stroke = egui::Stroke::new(1.0_f32, TEXT1);
         visuals.hyperlink_color = APP_BLUE;
         visuals.handle_shape = egui::style::HandleShape::Circle;
-        visuals.window_rounding = egui::Rounding::same(10.0);
-        visuals.menu_rounding = egui::Rounding::same(8.0);
+        visuals.window_corner_radius = egui::CornerRadius::same(10);
+        visuals.menu_corner_radius = egui::CornerRadius::same(8);
         for w in [
             &mut visuals.widgets.inactive,
             &mut visuals.widgets.hovered,
@@ -1216,7 +1219,7 @@ impl App {
             &mut visuals.widgets.noninteractive,
             &mut visuals.widgets.open,
         ] {
-            w.rounding = egui::Rounding::same(6.0);
+            w.corner_radius = egui::CornerRadius::same(6);
             w.bg_stroke = egui::Stroke::new(1.0_f32, SEPARATOR);
             w.expansion = 0.0;
         }
@@ -1225,18 +1228,19 @@ impl App {
         visuals.widgets.active.bg_fill = APP_BLUE;
         visuals.widgets.noninteractive.bg_fill = CARD_BG;
         cc.egui_ctx.set_visuals(visuals);
-        let mut style = (*cc.egui_ctx.style()).clone();
-        style.spacing.item_spacing = egui::vec2(8.0, 8.0);
-        style.spacing.button_padding = egui::vec2(12.0, 5.0);
-        style.spacing.window_margin = egui::Margin::same(0.0);
-        style.spacing.menu_margin = egui::Margin::same(6.0);
-        cc.egui_ctx.set_style(style);
+        cc.egui_ctx.style_mut_of(egui::Theme::Dark, |style| {
+            style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+            style.spacing.button_padding = egui::vec2(12.0, 5.0);
+            style.spacing.window_margin = egui::Margin::same(0);
+            style.spacing.menu_margin = egui::Margin::same(6);
+        });
         {
             let mut fonts = egui::FontDefinitions::default();
             if let Ok(b) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
-                fonts
-                    .font_data
-                    .insert("segoe".into(), egui::FontData::from_owned(b));
+                fonts.font_data.insert(
+                    "segoe".into(),
+                    std::sync::Arc::new(egui::FontData::from_owned(b)),
+                );
                 fonts
                     .families
                     .get_mut(&egui::FontFamily::Proportional)
@@ -1244,9 +1248,10 @@ impl App {
                     .insert(0, "segoe".into());
             }
             if let Ok(b) = std::fs::read(r"C:\Windows\Fonts\segoeuib.ttf") {
-                fonts
-                    .font_data
-                    .insert("segoe-bold".into(), egui::FontData::from_owned(b));
+                fonts.font_data.insert(
+                    "segoe-bold".into(),
+                    std::sync::Arc::new(egui::FontData::from_owned(b)),
+                );
                 fonts
                     .families
                     .get_mut(&egui::FontFamily::Proportional)
@@ -1821,11 +1826,12 @@ impl App {
                     let (r, _) =
                         ui.allocate_exact_size(egui::vec2(56.0, 20.0), egui::Sense::hover());
                     let pnt = ui.painter();
-                    pnt.rect_filled(r, egui::Rounding::same(6.0), swatch);
+                    pnt.rect_filled(r, egui::CornerRadius::same(6), swatch);
                     pnt.rect_stroke(
                         r,
-                        egui::Rounding::same(6.0),
+                        egui::CornerRadius::same(6),
                         egui::Stroke::new(1.0_f32, SEPARATOR),
+                        egui::StrokeKind::Middle,
                     );
                 });
             });
@@ -1874,7 +1880,7 @@ impl App {
                     };
                     let btn = egui::Button::new(egui::RichText::new(name).size(13.0).color(txt))
                         .fill(Color32::from_rgb(col[0], col[1], col[2]))
-                        .rounding(egui::Rounding::same(6.0))
+                        .corner_radius(egui::CornerRadius::same(6))
                         .stroke(if selected {
                             egui::Stroke::new(2.0_f32, TEXT1)
                         } else {
@@ -1963,7 +1969,7 @@ impl App {
                     let btn =
                         egui::Button::new(egui::RichText::new("Test").size(13.0).color(TEXT1))
                             .fill(BUTTON_BG)
-                            .rounding(egui::Rounding::same(6.0))
+                            .corner_radius(egui::CornerRadius::same(6))
                             .min_size(egui::vec2(72.0, 28.0));
                     if ui.add(btn).clicked() {
                         self.send_cmd(Cmd::TestVibration(id.clone()));
@@ -1983,9 +1989,9 @@ impl App {
         ui.add_space(18.0);
         egui::Frame::default()
             .fill(CARD_BG)
-            .rounding(egui::Rounding::same(10.0))
+            .corner_radius(egui::CornerRadius::same(10))
             .stroke(egui::Stroke::new(1.0_f32, SEPARATOR))
-            .inner_margin(egui::Margin::same(0.0))
+            .inner_margin(egui::Margin::same(0))
             .show(ui, |ui| {
                 if entry.bt {
                     let w = ui.available_width();
@@ -2008,12 +2014,13 @@ impl App {
                         Color32::TRANSPARENT
                     };
                     let pnt = ui.painter();
-                    pnt.rect_filled(rect, egui::Rounding::same(10.0), fill);
+                    pnt.rect_filled(rect, egui::CornerRadius::same(10), fill);
                     if resp.has_focus() {
                         pnt.rect_stroke(
                             rect,
-                            egui::Rounding::same(10.0),
+                            egui::CornerRadius::same(10),
                             egui::Stroke::new(2.0_f32, TEXT1),
+                            egui::StrokeKind::Middle,
                         );
                     }
                     pnt.text(
@@ -2247,13 +2254,14 @@ impl App {
                     }
                     if resp.hovered() {
                         ui.painter()
-                            .rect_filled(rect, egui::Rounding::same(6.0), NAV_HOVER_BG);
+                            .rect_filled(rect, egui::CornerRadius::same(6), NAV_HOVER_BG);
                     }
                     if resp.has_focus() {
                         ui.painter().rect_stroke(
                             rect,
-                            egui::Rounding::same(6.0),
+                            egui::CornerRadius::same(6),
                             egui::Stroke::new(2.0_f32, TEXT1),
+                            egui::StrokeKind::Middle,
                         );
                     }
                     let pnt = ui.painter();
@@ -2447,7 +2455,7 @@ impl App {
                         }),
                     )
                     .fill(if reset_armed { APP_RED } else { BUTTON_BG })
-                    .rounding(egui::Rounding::same(6.0));
+                    .corner_radius(egui::CornerRadius::same(6));
                     if ui.add(btn).clicked() {
                         if reset_armed {
                             pending_reset = true;
@@ -2482,7 +2490,7 @@ impl App {
                         egui::RichText::new("Clear").size(13.0).color(TEXT1),
                     )
                     .fill(BUTTON_BG)
-                    .rounding(egui::Rounding::same(6.0))
+                    .corner_radius(egui::CornerRadius::same(6))
                     .min_size(egui::vec2(64.0, 28.0));
                     if ui.add(btn).clicked() {
                         self.logs.clear();
@@ -2492,8 +2500,8 @@ impl App {
             ui.add_space(6.0);
             egui::Frame::default()
                 .fill(WINDOW_BG)
-                .rounding(egui::Rounding::same(6.0))
-                .inner_margin(egui::Margin::same(10.0))
+                .corner_radius(egui::CornerRadius::same(6))
+                .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical()
                         .max_height(128.0)
@@ -2543,7 +2551,7 @@ impl App {
                     .color(TEXT1),
             )
             .fill(BUTTON_BG)
-            .rounding(egui::Rounding::same(6.0));
+            .corner_radius(egui::CornerRadius::same(6));
             if ui.add(report_btn).clicked() {
                 self.show_report = true;
                 self.report_focus_pending = true;
@@ -2852,7 +2860,8 @@ struct FlashwInfo {
 }
 
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
         // The tray watcher may have requested quit while parked (no
         // frames ran to notice); adopt it before anything reads
         // self.quitting.
@@ -3068,14 +3077,14 @@ impl eframe::App for App {
 
         if self.notice.is_some() {
             let mut dismiss = false;
-            egui::TopBottomPanel::top("notice")
+            egui::Panel::top("notice")
                 .frame(
                     egui::Frame::default()
                         .fill(CARD_BG)
                         .stroke(egui::Stroke::new(1.0_f32, APP_RED))
-                        .inner_margin(egui::Margin::same(8.0)),
+                        .inner_margin(egui::Margin::same(8)),
                 )
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     ui.label(
                         egui::RichText::new(self.notice.as_deref().unwrap())
                             .size(12.0)
@@ -3101,15 +3110,15 @@ impl eframe::App for App {
         } else {
             self.vigem_ok
         };
-        egui::SidePanel::left("nav")
-            .exact_width(232.0)
+        egui::Panel::left("nav")
+            .exact_size(232.0)
             .resizable(false)
             .frame(
                 egui::Frame::default()
                     .fill(SIDEBAR_BG)
-                    .inner_margin(egui::Margin::same(12.0)),
+                    .inner_margin(egui::Margin::same(12)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.add_space(6.0);
                 ui.label(
                     egui::RichText::new("DualSenseMini")
@@ -3207,28 +3216,29 @@ impl eframe::App for App {
                     if selected {
                         pnt.rect_filled(
                             rect,
-                            egui::Rounding::same(6.0),
+                            egui::CornerRadius::same(6),
                             NAV_SEL_BG,
                         );
                     } else if resp.hovered() {
                         pnt.rect_filled(
                             rect,
-                            egui::Rounding::same(6.0),
+                            egui::CornerRadius::same(6),
                             NAV_HOVER_BG,
                         );
                     }
                     if resp.has_focus() {
                         pnt.rect_stroke(
                             rect,
-                            egui::Rounding::same(6.0),
+                            egui::CornerRadius::same(6),
                             egui::Stroke::new(2.0_f32, TEXT1),
+                            egui::StrokeKind::Middle,
                         );
                     }
                     let tile = egui::Rect::from_min_size(
                         egui::pos2(rect.min.x + 8.0, rect.min.y + 9.0),
                         egui::vec2(28.0, 28.0),
                     );
-                    pnt.rect_filled(tile, egui::Rounding::same(7.0), tile_col);
+                    pnt.rect_filled(tile, egui::CornerRadius::same(7), tile_col);
                     let tile_lum = (0.299f32 * tile_col.r() as f32
                         + 0.587f32 * tile_col.g() as f32
                         + 0.114f32 * tile_col.b() as f32)
@@ -3274,28 +3284,29 @@ impl eframe::App for App {
                     if selected {
                         pnt.rect_filled(
                             rect,
-                            egui::Rounding::same(6.0),
+                            egui::CornerRadius::same(6),
                             NAV_SEL_BG,
                         );
                     } else if resp.hovered() {
                         pnt.rect_filled(
                             rect,
-                            egui::Rounding::same(6.0),
+                            egui::CornerRadius::same(6),
                             NAV_HOVER_BG,
                         );
                     }
                     if resp.has_focus() {
                         pnt.rect_stroke(
                             rect,
-                            egui::Rounding::same(6.0),
+                            egui::CornerRadius::same(6),
                             egui::Stroke::new(2.0_f32, TEXT1),
+                            egui::StrokeKind::Middle,
                         );
                     }
                     let tile = egui::Rect::from_min_size(
                         egui::pos2(rect.min.x + 8.0, rect.min.y + 9.0),
                         egui::vec2(28.0, 28.0),
                     );
-                    pnt.rect_filled(tile, egui::Rounding::same(7.0), SEG_SEL);
+                    pnt.rect_filled(tile, egui::CornerRadius::same(7), SEG_SEL);
                     for (dy, knob_x) in [(8.0, 15.0), (14.0, 11.0), (20.0, 18.0)] {
                         let y = tile.min.y + dy;
                         pnt.line_segment(
@@ -3348,7 +3359,7 @@ impl eframe::App for App {
                         egui::RichText::new("Quit").size(13.0).color(TEXT1),
                     )
                     .fill(BUTTON_BG)
-                    .rounding(egui::Rounding::same(6.0))
+                    .corner_radius(egui::CornerRadius::same(6))
                     .min_size(egui::vec2(ui.available_width(), 32.0));
                     if ui.add(quit_btn).clicked() {
                         self.shutdown();
@@ -3376,9 +3387,9 @@ impl eframe::App for App {
             .frame(
                 egui::Frame::default()
                     .fill(WINDOW_BG)
-                    .inner_margin(egui::Margin::symmetric(32.0, 20.0)),
+                    .inner_margin(egui::Margin::symmetric(32, 20)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 let mut area = egui::ScrollArea::vertical();
                 if self.demo && !self.demo_scrolled {
                     // Demo captures start at the live readout section;
@@ -3414,7 +3425,7 @@ impl eframe::App for App {
             egui::Window::new("Report an issue")
                 .open(&mut self.show_report)
                 .default_width(560.0)
-                .show(ctx, |ui| {
+                .show(&ctx, |ui| {
                     if ui
                         .ctx()
                         .input(|i| i.key_pressed(egui::Key::Escape))
@@ -3469,7 +3480,7 @@ impl eframe::App for App {
                                     .color(Color32::WHITE),
                             )
                             .fill(APP_BLUE)
-                            .rounding(egui::Rounding::same(6.0)),
+                            .corner_radius(egui::CornerRadius::same(6)),
                         );
                         if open_resp.clicked() {
                             ui.ctx().open_url(egui::OpenUrl {

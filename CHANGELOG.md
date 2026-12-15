@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [2.9.4] - 2026-12-15
+
+### Changed
+
+- Migrated eframe/egui 0.29 to 0.38 (new logic/ui app split, egui::Panel, CornerRadius, i8-based margins). The tray-park workarounds from 2.9.2/2.9.3 are retained and re-verified on the new framework version with scripts/smoke.ps1
+
 ## [2.9.3] - 2026-12-15
 
 ### Fixed

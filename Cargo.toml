@@ -1,6 +1,6 @@
 [package]
 name = "dualsense-mini"
-version = "2.9.3"
+version = "2.9.4"
 edition = "2021"
 rust-version = "1.76"
 description = "Tiny Windows tray app for DualSense/PS5 pads in Rust - live readout, LED/deadzone/rumble controls, Xbox 360 emulation via ViGEmBus"
@@ -10,8 +10,8 @@ readme = "README.md"
 keywords = ["dualsense", "ps5", "controller", "windows", "vigem"]
 
 [dependencies]
-eframe = { version = "0.29", default-features = false, features = ["wgpu"] }
-egui = "0.29"
+eframe = { version = "0.38", default-features = false, features = ["wgpu"] }
+egui = "0.38"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tray-icon = "0.19"
