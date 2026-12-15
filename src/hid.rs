@@ -499,23 +499,23 @@ pub(crate) fn demo_state(
     accel: [i16; 3],
     seq: u8,
 ) -> InputState {
-    let mut st = InputState::default();
-    st.lx = lx;
-    st.ly = ly;
-    st.rx = rx;
-    st.ry = ry;
-    st.l2 = l2;
-    st.r2 = r2;
-    st.hat = hat;
-    st.buttons = buttons;
-    st.touch = touch;
-    st.gyro = gyro;
-    st.accel = accel;
-    st.seq = seq;
-    st.battery_pct = Some(85);
-    st.charging = false;
-    st.fmt = "bt-full";
-    st
+    InputState {
+        lx,
+        ly,
+        rx,
+        ry,
+        l2,
+        r2,
+        hat,
+        buttons,
+        touch,
+        gyro,
+        accel,
+        seq,
+        battery_pct: Some(85),
+        charging: false,
+        fmt: "bt-full"
+    }
 }
 
 /// Inspect one path and keep it only if it is a DualSense gamepad
@@ -659,10 +659,10 @@ fn parse_report(data: &[u8]) -> InputState {
     }
     let rid = data[0];
     let n = data.len();
-    let b: usize;
-    if rid == 0x31 && n >= 78 {
+    
+    let b: usize = if rid == 0x31 && n >= 78 {
         st.fmt = "bt-full";
-        b = 2;
+        2
     } else if rid == 0x01 && n >= 78 {
         st.fmt = "bt-min";
         st.lx = data[1];
@@ -677,11 +677,11 @@ fn parse_report(data: &[u8]) -> InputState {
         return st;
     } else if rid == 0x01 && n >= 11 {
         st.fmt = "usb";
-        b = 1;
+        1
     } else {
         st.fmt = "unknown";
         return st;
-    }
+    };
     st.lx = data[b];
     st.ly = data[b + 1];
     st.rx = data[b + 2];
@@ -928,6 +928,8 @@ fn bluetooth_ioctl_disconnect(mac_hex: &str) -> (bool, u32) {
 }
 
 // ---------- live device ----------
+type StateCallback = Arc<dyn Fn(&InputState) + Send + Sync>;
+
 pub struct DualSenseHid {
     pub info: DevInfo,
     dev_id: String,
@@ -1019,7 +1021,7 @@ impl DualSenseHid {
 
     pub fn open(
         info: DevInfo,
-        on_state: Option<Arc<dyn Fn(&InputState) + Send + Sync>>,
+        on_state: Option<StateCallback>,
         log: Arc<dyn Fn(String) + Send + Sync>,
     ) -> Result<Arc<Self>, String> {
         let bt = info.bt;
@@ -1104,7 +1106,7 @@ impl DualSenseHid {
 
     fn reader_loop(
         self: Arc<Self>,
-        on_state: Option<Arc<dyn Fn(&InputState) + Send + Sync>>,
+        on_state: Option<StateCallback>,
         log: Arc<dyn Fn(String) + Send + Sync>,
     ) {
         let rh = match *self.read_h.lock().unwrap() {
@@ -1134,8 +1136,10 @@ impl DualSenseHid {
             unsafe {
                 ResetEvent(evt);
             }
-            let mut ovl = Overlapped::default();
-            ovl.event = evt;
+            let mut ovl = Overlapped {
+                event: evt,
+                ..Default::default()
+            };
             let r = unsafe {
                 ReadFile(
                     rh,
@@ -1145,12 +1149,12 @@ impl DualSenseHid {
                     &mut ovl,
                 )
             };
-            let nre: usize;
-            if r != 0 {
+            
+            let nre: usize = if r != 0 {
                 // Synchronous completion: recover the actual byte count
                 // instead of assuming the whole buffer was filled.
                 let mut readn: u32 = 0;
-                nre = if unsafe { GetOverlappedResult(rh, &ovl, &mut readn, 0) } != 0 {
+                if unsafe { GetOverlappedResult(rh, &ovl, &mut readn, 0) } != 0 {
                     readn as usize
                 } else {
                     if !gor_logged {
@@ -1159,7 +1163,7 @@ impl DualSenseHid {
                         log(format!("sync read count failed err={e} (skipping report)"));
                     }
                     0 // unknown count: skip rather than parse a stale buffer
-                };
+                }
             } else {
                 let pending_err = last_error();
                 if pending_err != ERROR_IO_PENDING {
@@ -1200,8 +1204,8 @@ impl DualSenseHid {
                     }
                     continue;
                 }
-                nre = readn as usize;
-            }
+                readn as usize
+            };
             if nre == 0 || nre > buf.len() {
                 continue;
             }
@@ -1329,8 +1333,10 @@ impl DualSenseHid {
         unsafe {
             ResetEvent(evt);
         }
-        let mut ovl = Overlapped::default();
-        ovl.event = evt;
+        let mut ovl = Overlapped {
+            event: evt,
+            ..Default::default()
+        };
         let mut written2: u32 = 0;
         let r = unsafe {
             WriteFile(

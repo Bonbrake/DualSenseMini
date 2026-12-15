@@ -874,8 +874,7 @@ fn card(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
         .rounding(egui::Rounding::same(10.0))
         .stroke(egui::Stroke::new(1.0_f32, SEPARATOR))
         .inner_margin(egui::Margin::symmetric(16.0, 6.0))
-        .show(ui, body)
-        .response;
+        .show(ui, body);
 }
 
 fn caption(ui: &mut egui::Ui, text: &str) {
@@ -1861,8 +1860,7 @@ impl App {
                         TEXT3,
                     );
                 }
-            })
-            .response;
+            });
         ui.add_space(6.0);
         ui.label(
             egui::RichText::new(if entry.bt {
@@ -2310,8 +2308,7 @@ impl App {
                                 );
                             }
                         });
-                })
-                .response;
+                });
         });
 
         caption(ui, "ABOUT");
@@ -2378,7 +2375,10 @@ impl App {
                             self.start_update_download();
                         }
                     } else if let Some((done, total)) = downloading {
-                        let pct = if total > 0 { done * 100 / total } else { 0 };
+                        let pct = done
+                            .checked_mul(100)
+                            .and_then(|d| d.checked_div(total))
+                            .unwrap_or(0);
                         ui.add_enabled(
                             false,
                             egui::Button::new(format!("Downloading update... {pct}%")),
@@ -2575,18 +2575,6 @@ fn windows_version_uncached() -> String {
         (10, b) if b >= 22000 => format!("Windows 11 (build {b})"),
         (10, b) => format!("Windows 10 (build {b})"),
         _ => format!("Windows {}.{} (build {})", v.major, v.minor, v.build),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::url_encode;
-
-    #[test]
-    fn encodes_query_values() {
-        assert_eq!(url_encode("a b\nc/d?e"), "a%20b%0Ac%2Fd%3Fe");
-        assert_eq!(url_encode("DualSenseMini v2.4.0"), "DualSenseMini%20v2.4.0");
-        assert_eq!(url_encode("caf\u{e9}"), "caf%C3%A9");
     }
 }
 
@@ -3387,5 +3375,17 @@ fn main() {
         Box::new(|cc| Ok(Box::new(App::new(cc)))),
     ) {
         try_log_file(&format!("renderer failed to start ({e})"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::url_encode;
+
+    #[test]
+    fn encodes_query_values() {
+        assert_eq!(url_encode("a b\nc/d?e"), "a%20b%0Ac%2Fd%3Fe");
+        assert_eq!(url_encode("DualSenseMini v2.4.0"), "DualSenseMini%20v2.4.0");
+        assert_eq!(url_encode("caf\u{e9}"), "caf%C3%A9");
     }
 }

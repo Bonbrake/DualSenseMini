@@ -266,9 +266,9 @@ impl XboxSink {
         if let Some(hat) = st.hat {
             // 0=N 1=NE 2=E 3=SE 4=S 5=SW 6=W 7=NW
             if matches!(hat, 0 | 1 | 7) { b |= X_UP; }
-            if matches!(hat, 4 | 3 | 5) { b |= X_DOWN; }
-            if matches!(hat, 6 | 7 | 5) { b |= X_LEFT; }
-            if matches!(hat, 2 | 1 | 3) { b |= X_RIGHT; }
+            if matches!(hat, 3..=5) { b |= X_DOWN; }
+            if matches!(hat, 5..=7) { b |= X_LEFT; }
+            if matches!(hat, 1..=3) { b |= X_RIGHT; }
         }
         let report = X360Report {
             buttons: b,
