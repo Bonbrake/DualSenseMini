@@ -9,14 +9,9 @@ No profiles, no macros, no accounts.
 [Download and connect](#download-and-connect) - [Day to day](#day-to-day) - [Settings](#settings) - [Xbox 360 mode](#xbox-360-mode) - [Troubleshooting](#troubleshooting) - [Build from source](#building-from-source)
 
 <p align="center">
-  <img src="docs/screenshot-general.png" alt="DualSenseMini General page: ViGEmBus status, virtual pad rate cap, deadzone, vibration cap and idle power-off settings" width="880">
+  <img src="docs/screenshot-general.png" alt="DualSenseMini v2.9.2: ViGEmBus status, virtual pad rate cap, deadzone, idle power-off, activity log and About" width="880">
 </p>
-<p align="center"><em>General settings — ViGEmBus status, virtual-pad rate cap, deadzone, idle power-off and autostart.</em></p>
-
-<p align="center">
-  <img src="docs/screenshot-about.png" alt="DualSenseMini Activity log and About section with version and update check" width="880">
-</p>
-<p align="center"><em>Activity log and About — everything stays on your PC; updates are checked only when you ask.</em></p>
+<p align="center"><em>DualSenseMini v2.9.2 — global settings, activity log and About. Per-pad pages (live sticks, triggers, battery, lightbar) sit behind the sidebar.</em></p>
 
 ## Download and connect
 
