@@ -1535,7 +1535,7 @@ impl Drop for DualSenseHid {
 
 #[cfg(test)]
 mod tests {
-    use super::bt_mac;
+    use super::{bt_mac, parse_mac};
 
     #[test]
     fn bt_mac_prefers_path_mac() {
@@ -1560,5 +1560,17 @@ mod tests {
         assert_eq!(bt_mac(&None, Some("48188d6928f6"), false), None);
         assert_eq!(bt_mac(&None, Some("1234"), true), None);
         assert_eq!(bt_mac(&None, None, true), None);
+    }
+
+    #[test]
+    fn hid_guid_path_has_no_mac_bt_path_does() {
+        // Regression (v2.9.0 shipped broken power-off): on Win11 both
+        // pads enumerate first via the HID GUID, whose path has no
+        // _C00000000 segment, so parse_mac is None and power_off must
+        // recover the address from the BT serial.
+        let hid_path = r"\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&0ce6#a&1e779a21&3&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+        assert_eq!(parse_mac(hid_path), None);
+        let bt_path = r"\\?\bthenum#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&0ce6#9&1f2fab83&0&48188d6928f6_c00000000#{00001124-0000-1000-8000-00805f9b34fb}";
+        assert_eq!(parse_mac(bt_path).as_deref(), Some("48188D6928F6"));
     }
 }
