@@ -12,6 +12,10 @@ No profiles, no macros, no accounts.
 
 *Simulated input (demo mode) - the real readout updates live from your pad.*
 
+## Try it in your browser (no download)
+
+**[bonbrake.github.io/DualSenseMini](https://bonbrake.github.io/DualSenseMini/)** — the web edition. Pair your DualSense (Bluetooth or USB-C), press any button on the pad, and play with live sticks, triggers, buttons and rumble via the Gamepad API. Nothing to install; lightbar colour and Xbox 360 mode still need the Windows app below.
+
 ## Download and connect
 
 1. Download the zip from [Releases](https://github.com/Bonbrake/DualSenseMini/releases/latest) and unzip it somewhere permanent.

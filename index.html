@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DualSenseMini — Web edition</title>
+<meta name="description" content="DualSenseMini in your browser: connect a DualSense over Bluetooth or USB-C and see live sticks, triggers, buttons and poll rate. Nothing to download.">
+<style>
+  :root {
+    --bg: #1e1e1e;
+    --sidebar-bg: #262628;
+    --card-bg: #2c2c2e;
+    --track-bg: #1c1c1e;
+    --button-bg: #3a3a3c;
+    --nav-sel-bg: #3f3f42;
+    --separator: var(--button-bg);
+    --accent-hover: #2b93ff;
+    --on-accent: #ffffff;
+    --badge-text: #06121f;
+    --text-1: #f5f5f7;
+    --text-2: #aeaeb2;
+    --text-3: #9c9c9e;
+    --accent: #0a84ff;
+    --green: #30d158;
+    --red: #ff5f55;
+    --yellow: #ffd60a;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text-1);
+    font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  a { color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 12px 20px; border-bottom: 1px solid var(--separator);
+    background: var(--sidebar-bg);
+  }
+  .brand { display: flex; align-items: baseline; gap: 10px; }
+  .brand-name { font-size: 16px; font-weight: 600; letter-spacing: 0.01em; }
+  .badge {
+    font-size: 12px; font-weight: 600; color: var(--badge-text); background: var(--accent);
+    border-radius: 20px; padding: 2px 9px;
+  }
+  .top-links { display: flex; gap: 18px; font-size: 14px; }
+  .top-links a { color: var(--text-2); text-decoration: none; }
+  .top-links a:hover { color: var(--text-1); }
+
+  .layout { display: flex; min-height: calc(100vh - 53px); }
+  .sidebar {
+    width: 248px; flex: 0 0 248px; background: var(--sidebar-bg);
+    border-right: 1px solid var(--separator); padding: 18px 14px;
+  }
+  .caption {
+    font-size: 11px; font-weight: 600; letter-spacing: 0.08em;
+    color: var(--text-3); margin: 18px 6px 8px;
+  }
+  .caption:first-child { margin-top: 2px; }
+  .status-row { display: flex; align-items: center; gap: 8px; padding: 0 6px; font-size: 13px; color: var(--text-2); }
+  .status-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--yellow); flex: 0 0 auto; }
+  .status-dot.on { background: var(--green); }
+  .status-dot.off { background: var(--red); }
+  .pad-list { display: flex; flex-direction: column; gap: 4px; }
+  .pad-item {
+    display: block; width: 100%; text-align: left; border: 0; border-radius: 8px;
+    background: transparent; color: var(--text-1); font: inherit; font-size: 14px;
+    padding: 9px 10px; cursor: pointer;
+  }
+  .pad-item:hover { background: var(--nav-sel-bg); }
+  .pad-item[aria-current="true"] { background: var(--nav-sel-bg); font-weight: 600; }
+  .pad-sub { display: block; font-size: 12px; font-weight: 400; color: var(--text-3); margin-top: 1px; }
+  .sidebar-note { font-size: 12.5px; color: var(--text-3); padding: 0 6px; }
+  .sidebar-note a { color: var(--text-2); }
+
+  .content { flex: 1; min-width: 0; padding: 24px 28px 40px; max-width: 1060px; }
+  h1 { font-size: 22px; font-weight: 600; margin: 0 0 4px; }
+  .subtitle { color: var(--text-2); margin: 0 0 22px; max-width: 640px; }
+
+  .empty-state {
+    background: var(--card-bg); border: 1px solid var(--separator);
+    border-radius: var(--radius); padding: 28px; max-width: 640px;
+  }
+  .empty-state h2 { font-size: 17px; font-weight: 600; margin: 0 0 10px; }
+  .empty-state ol { margin: 0 0 14px; padding-left: 22px; color: var(--text-2); }
+  .empty-state li { margin: 6px 0; }
+  kbd {
+    font-family: inherit; font-size: 13px; background: var(--button-bg); color: var(--text-1);
+    border: 1px solid var(--separator); border-bottom-width: 2px; border-radius: 5px; padding: 1px 6px;
+  }
+  .waiting-note { color: var(--text-3); font-size: 13.5px; margin: 0; }
+  .pulse-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--yellow); margin-right: 7px; animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+  @media (prefers-reduced-motion: reduce) {
+    .pulse-dot { animation: none; }
+    * { transition: none !important; }
+  }
+
+  .pad-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }
+  .pad-head h2 { font-size: 18px; font-weight: 600; margin: 0; }
+  .pad-head .pad-id { color: var(--text-3); font-size: 13px; word-break: break-all; }
+  .batt { font-size: 13px; color: var(--text-2); }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  .card { background: var(--card-bg); border: 1px solid var(--separator); border-radius: var(--radius); padding: 16px; }
+  .card h3 { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; color: var(--text-3); margin: 0 0 14px; }
+  .card.wide { grid-column: 1 / -1; }
+
+  .sticks { display: flex; gap: 24px; flex-wrap: wrap; }
+  .stick-wrap { text-align: center; }
+  .stick-box {
+    position: relative; width: 150px; height: 150px; margin: 0 auto;
+    background: var(--track-bg); border: 1px solid var(--separator); border-radius: 12px;
+  }
+  .stick-box::before, .stick-box::after {
+    content: ""; position: absolute; background: var(--separator);
+  }
+  .stick-box::before { left: 50%; top: 8px; bottom: 8px; width: 1px; }
+  .stick-box::after { top: 50%; left: 8px; right: 8px; height: 1px; }
+  .stick-dot {
+    position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; border-radius: 50%;
+    background: var(--text-1); transform: translate(-50%, -50%);
+  }
+  .stick-label { font-size: 13px; font-weight: 600; margin-top: 8px; }
+  .stick-vals { font-size: 12.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+  .stick-pressed { color: var(--accent); font-weight: 600; }
+  .dz-row { display: flex; align-items: center; gap: 10px; margin-top: 16px; font-size: 13px; color: var(--text-2); }
+  .dz-row output { font-variant-numeric: tabular-nums; color: var(--text-1); min-width: 34px; }
+  input[type="range"] { accent-color: var(--accent); flex: 1; min-width: 120px; }
+
+  .trig-row { display: grid; grid-template-columns: 34px 1fr 52px; align-items: center; gap: 10px; margin: 10px 0; font-size: 13px; }
+  .trig-row .trig-name { font-weight: 600; }
+  .trig-track { height: 12px; background: var(--track-bg); border: 1px solid var(--separator); border-radius: 6px; overflow: hidden; }
+  .trig-fill { height: 100%; width: 0%; background: var(--accent); }
+  .trig-val { text-align: right; color: var(--text-2); font-variant-numeric: tabular-nums; }
+  .chip-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  .chip {
+    font-size: 13px; font-weight: 600; color: var(--text-2);
+    background: var(--button-bg); border: 1px solid var(--separator);
+    border-radius: 8px; padding: 6px 12px;
+  }
+  .chip.pressed { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  .chip { transition: background-color 0.12s ease, color 0.12s ease; }
+
+  .clusters { display: flex; gap: 28px; flex-wrap: wrap; }
+  .cluster { text-align: center; }
+  .cluster-title { font-size: 12px; font-weight: 600; letter-spacing: 0.06em; color: var(--text-3); margin-bottom: 10px; }
+  .diamond { display: grid; grid-template-columns: repeat(3, 44px); grid-template-rows: repeat(3, 44px); gap: 2px; justify-content: center; }
+  .dbtn {
+    display: flex; align-items: center; justify-content: center;
+    width: 44px; height: 44px; border-radius: 50%;
+    background: var(--button-bg); border: 1px solid var(--separator);
+    color: var(--text-1); font-size: 13px; font-weight: 600;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+  .dbtn.pressed { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  .dbtn.empty { background: transparent; border: 0; }
+  .dbtn.square, .dbtn.circle { border-radius: 10px; }
+
+  .readout { font-size: 13.5px; color: var(--text-2); }
+  .readout .row { display: flex; gap: 10px; margin: 6px 0; }
+  .readout .key { flex: 0 0 130px; color: var(--text-3); font-weight: 600; font-size: 12px; letter-spacing: 0.04em; padding-top: 2px; }
+  .readout .val { color: var(--text-1); font-variant-numeric: tabular-nums; word-break: break-word; }
+  .readout .val.dim { color: var(--text-3); }
+
+  .btn {
+    font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+    background: var(--accent); color: var(--on-accent); border: 0; border-radius: 8px; padding: 9px 16px;
+  }
+  .btn:hover { background: var(--accent-hover); }
+  .btn:disabled { background: var(--button-bg); color: var(--text-3); cursor: not-allowed; }
+  .rumble-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .rumble-note { font-size: 13px; color: var(--text-3); margin-top: 10px; }
+
+  .foot-note { color: var(--text-3); font-size: 13px; margin-top: 26px; max-width: 640px; }
+  .foot-note a { color: var(--text-2); }
+
+  @media (max-width: 760px) {
+    .layout { flex-direction: column; }
+    .sidebar { width: auto; flex: none; border-right: 0; border-bottom: 1px solid var(--separator); }
+    .content { padding: 20px 16px 36px; }
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-name">DualSenseMini</span>
+    <span class="badge">Web edition</span>
+  </div>
+  <nav class="top-links" aria-label="External">
+    <a href="https://github.com/Bonbrake/DualSenseMini/releases/latest">Download for Windows</a>
+    <a href="https://github.com/Bonbrake/DualSenseMini">GitHub</a>
+  </nav>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div class="caption">CONNECTION</div>
+    <div class="status-row" role="status" aria-live="polite">
+      <span class="status-dot" id="statusDot"></span>
+      <span id="statusText">Waiting for a gamepad…</span>
+    </div>
+
+    <div class="caption">CONTROLLERS</div>
+    <div class="pad-list" id="padList">
+      <p class="sidebar-note" id="padListEmpty">No controllers yet.</p>
+    </div>
+
+    <div class="caption">ABOUT</div>
+    <p class="sidebar-note">Runs entirely in this tab — your input never leaves the browser.
+      Lightbar colour, deadzone forwarding and Xbox 360 mode need the
+      <a href="https://github.com/Bonbrake/DualSenseMini/releases/latest">Windows app</a>.</p>
+  </aside>
+
+  <main class="content">
+    <h1>Your DualSense, live in the browser</h1>
+    <p class="subtitle">Connect a DualSense by Bluetooth or USB-C and play with this page — sticks, triggers, buttons and rumble, straight from the Gamepad API. No install, no account.</p>
+
+    <section class="empty-state" id="emptyState">
+      <h2>No controller connected yet</h2>
+      <ol>
+        <li>Pair your DualSense in your system Bluetooth settings (hold <kbd>PS</kbd> + <kbd>Create</kbd>), or plug in USB-C.</li>
+        <li>Press any button on the pad — browsers only reveal a gamepad after you touch it.</li>
+        <li>It shows up here instantly. Click it in the sidebar if you have more than one.</li>
+      </ol>
+      <p class="waiting-note"><span class="pulse-dot" aria-hidden="true"></span>Listening for a gamepad… this dot turns green when one connects.</p>
+    </section>
+
+    <section id="padView" hidden>
+      <div class="pad-head">
+        <h2 id="padTitle">DualSense</h2>
+        <span class="pad-id" id="padId"></span>
+        <span class="batt" id="padBattery"></span>
+      </div>
+
+      <div class="grid">
+        <div class="card">
+          <h3>STICKS</h3>
+          <div class="sticks">
+            <div class="stick-wrap">
+              <div class="stick-box"><div class="stick-dot" id="stickL"></div></div>
+              <div class="stick-label">Left <span class="stick-pressed" id="stickL3" hidden>(clicked)</span></div>
+              <div class="stick-vals" id="stickLVals">0.00, 0.00</div>
+            </div>
+            <div class="stick-wrap">
+              <div class="stick-box"><div class="stick-dot" id="stickR"></div></div>
+              <div class="stick-label">Right <span class="stick-pressed" id="stickR3" hidden>(clicked)</span></div>
+              <div class="stick-vals" id="stickRVals">0.00, 0.00</div>
+            </div>
+          </div>
+          <div class="dz-row">
+            <label for="deadzone">Display deadzone</label>
+            <input type="range" id="deadzone" min="0" max="25" step="1" value="8">
+            <output id="deadzoneOut" for="deadzone">8%</output>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>TRIGGERS &amp; BUMPERS</h3>
+          <div class="trig-row">
+            <span class="trig-name">L2</span>
+            <div class="trig-track"><div class="trig-fill" id="trigL2"></div></div>
+            <span class="trig-val" id="trigL2Val">0.00</span>
+          </div>
+          <div class="trig-row">
+            <span class="trig-name">R2</span>
+            <div class="trig-track"><div class="trig-fill" id="trigR2"></div></div>
+            <span class="trig-val" id="trigR2Val">0.00</span>
+          </div>
+          <div class="chip-row">
+            <span class="chip" id="chipL1">L1</span>
+            <span class="chip" id="chipR1">R1</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>FACE BUTTONS</h3>
+          <div class="clusters">
+            <div class="cluster">
+              <div class="cluster-title">SHAPES</div>
+              <div class="diamond">
+                <span class="dbtn empty"></span>
+                <span class="dbtn" id="btnTriangle" title="Triangle">△</span>
+                <span class="dbtn empty"></span>
+                <span class="dbtn square" id="btnSquare" title="Square">□</span>
+                <span class="dbtn empty"></span>
+                <span class="dbtn circle" id="btnCircle" title="Circle">○</span>
+                <span class="dbtn empty"></span>
+                <span class="dbtn" id="btnCross" title="Cross">✕</span>
+                <span class="dbtn empty"></span>
+              </div>
+            </div>
+            <div class="cluster">
+              <div class="cluster-title">D-PAD</div>
+              <div class="diamond">
+                <span class="dbtn empty"></span>
+                <span class="dbtn" id="btnDUp" title="D-pad up">↑</span>
+                <span class="dbtn empty"></span>
+                <span class="dbtn" id="btnDLeft" title="D-pad left">←</span>
+                <span class="dbtn empty"></span>
+                <span class="dbtn" id="btnDRight" title="D-pad right">→</span>
+                <span class="dbtn empty"></span>
+                <span class="dbtn" id="btnDDown" title="D-pad down">↓</span>
+                <span class="dbtn empty"></span>
+              </div>
+            </div>
+          </div>
+          <div class="chip-row">
+            <span class="chip" id="chipCreate">Create</span>
+            <span class="chip" id="chipOptions">Options</span>
+            <span class="chip" id="chipTouch">Touchpad</span>
+            <span class="chip" id="chipPS">PS</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>RUMBLE TEST</h3>
+          <div class="rumble-row">
+            <label for="rumbleCap">Intensity</label>
+            <input type="range" id="rumbleCap" min="0" max="100" step="5" value="70">
+            <output id="rumbleCapOut" for="rumbleCap">70%</output>
+            <button class="btn" id="rumbleBtn" type="button">Test rumble</button>
+          </div>
+          <p class="rumble-note" id="rumbleNote">Dual-rumble through the Gamepad API vibration actuator.</p>
+        </div>
+
+        <div class="card wide readout">
+          <h3>READOUT</h3>
+          <div class="row"><span class="key">PRESSED</span><span class="val" id="roPressed">—</span></div>
+          <div class="row"><span class="key">INPUT RATE</span><span class="val" id="roRate">0 updates/s</span></div>
+          <div class="row"><span class="key">RAW AXES</span><span class="val dim" id="roAxes">—</span></div>
+        </div>
+      </div>
+    </section>
+
+    <p class="foot-note">Works in Chrome and Edge (Bluetooth or USB-C). Firefox exposes fewer pad features and no rumble effect. For lightbar control and Xbox 360 emulation, grab the <a href="https://github.com/Bonbrake/DualSenseMini/releases/latest">Windows app</a>.</p>
+  </main>
+</div>
+
+<script>
+"use strict";
+// Standard mapping indices:
+// 0 Cross, 1 Circle, 2 Square, 3 Triangle, 4 L1, 5 R1, 6 L2, 7 R2,
+// 8 Create, 9 Options, 10 L3, 11 R3, 12-15 D-pad, 16 PS, 17 Touchpad.
+const BTN = {
+  cross: 0, circle: 1, square: 2, triangle: 3, l1: 4, r1: 5, l2: 6, r2: 7,
+  create: 8, options: 9, l3: 10, r3: 11,
+  dUp: 12, dDown: 13, dLeft: 14, dRight: 15, ps: 16, touch: 17,
+};
+const NAMES = ["Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2",
+  "Create", "Options", "L3", "R3", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "PS", "Touchpad"];
+
+const $ = (id) => document.getElementById(id);
+const els = {
+  statusDot: $("statusDot"), statusText: $("statusText"), padList: $("padList"),
+  padListEmpty: $("padListEmpty"), emptyState: $("emptyState"), padView: $("padView"),
+  padTitle: $("padTitle"), padId: $("padId"), padBattery: $("padBattery"),
+  stickL: $("stickL"), stickR: $("stickR"),
+  stickLVals: $("stickLVals"), stickRVals: $("stickRVals"),
+  stickL3: $("stickL3"), stickR3: $("stickR3"),
+  trigL2: $("trigL2"), trigR2: $("trigR2"), trigL2Val: $("trigL2Val"), trigR2Val: $("trigR2Val"),
+  chipL1: $("chipL1"), chipR1: $("chipR1"),
+  btnCross: $("btnCross"), btnCircle: $("btnCircle"), btnSquare: $("btnSquare"), btnTriangle: $("btnTriangle"),
+  btnDUp: $("btnDUp"), btnDDown: $("btnDDown"), btnDLeft: $("btnDLeft"), btnDRight: $("btnDRight"),
+  chipCreate: $("chipCreate"), chipOptions: $("chipOptions"), chipTouch: $("chipTouch"), chipPS: $("chipPS"),
+  roPressed: $("roPressed"), roRate: $("roRate"), roAxes: $("roAxes"),
+  deadzone: $("deadzone"), deadzoneOut: $("deadzoneOut"),
+  rumbleCap: $("rumbleCap"), rumbleCapOut: $("rumbleCapOut"),
+  rumbleBtn: $("rumbleBtn"), rumbleNote: $("rumbleNote"),
+};
+
+let selectedIndex = null;
+let currentPad = null;
+let prevSnapshot = "";
+let changeTimes = [];
+
+function shortLabel(id) {
+  if (!id) return "Controller";
+  const head = id.split("(")[0].trim();
+  return head || "Controller";
+}
+
+function renderPadList() {
+  const pads = (navigator.getGamepads ? navigator.getGamepads() : [])
+    .filter((p) => p && p.connected);
+  els.padList.querySelectorAll(".pad-item").forEach((el) => el.remove());
+  els.padListEmpty.hidden = pads.length > 0;
+  for (const pad of pads) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "pad-item";
+    if (pad.index === selectedIndex) btn.setAttribute("aria-current", "true");
+    const sub = document.createElement("span");
+    sub.className = "pad-sub";
+    sub.textContent = "Gamepad " + (pad.index + 1) + (pad.mapping === "standard" ? " · standard mapping" : "");
+    btn.appendChild(document.createTextNode(shortLabel(pad.id)));
+    btn.appendChild(sub);
+    btn.addEventListener("click", () => {
+      selectedIndex = pad.index;
+      prevSnapshot = "";
+      renderPadList();
+    });
+    els.padList.appendChild(btn);
+  }
+  if (pads.length === 0) {
+    els.statusDot.className = "status-dot";
+    els.statusText.textContent = "Waiting for a gamepad…";
+  } else {
+    els.statusDot.className = "status-dot on";
+    els.statusText.textContent = pads.length + (pads.length === 1 ? " controller connected" : " controllers connected");
+  }
+}
+
+window.addEventListener("gamepadconnected", (e) => {
+  if (selectedIndex === null) selectedIndex = e.gamepad.index;
+  renderPadList();
+});
+window.addEventListener("gamepaddisconnected", (e) => {
+  if (selectedIndex === e.gamepad.index) selectedIndex = null;
+  if (currentPad && currentPad.index === e.gamepad.index) currentPad = null;
+  renderPadList();
+});
+
+els.deadzone.addEventListener("input", () => { els.deadzoneOut.textContent = els.deadzone.value + "%"; });
+els.rumbleCap.addEventListener("input", () => { els.rumbleCapOut.textContent = els.rumbleCap.value + "%"; });
+
+els.rumbleBtn.addEventListener("click", async () => {
+  const pad = currentPad;
+  if (!pad || !pad.vibrationActuator || typeof pad.vibrationActuator.playEffect !== "function") return;
+  const cap = Number(els.rumbleCap.value) / 100;
+  try {
+    await pad.vibrationActuator.playEffect("dual-rumble", {
+      duration: 600, startDelay: 0, strongMagnitude: cap, weakMagnitude: cap,
+    });
+  } catch (err) {
+    els.rumbleNote.textContent = "Rumble effect was rejected by the browser (" + err.name + ").";
+  }
+});
+
+function pickPad() {
+  const all = navigator.getGamepads ? navigator.getGamepads() : [];
+  if (selectedIndex !== null && all[selectedIndex] && all[selectedIndex].connected) {
+    return all[selectedIndex];
+  }
+  for (const pad of all) {
+    if (pad && pad.connected) { selectedIndex = pad.index; return pad; }
+  }
+  return null;
+}
+
+function applyDeadzone(x, y, dz) {
+  const m = Math.hypot(x, y);
+  if (m < dz || m === 0) return [0, 0];
+  const s = (m - dz) / (1 - dz) / m;
+  return [x * s, y * s];
+}
+
+function setPressed(el, pressed) { el.classList.toggle("pressed", pressed); }
+
+function updatePadView(pad) {
+  const b = pad.buttons;
+  const pressed = (i) => !!(b[i] && (b[i].pressed || b[i].value > 0.25));
+  const dz = Number(els.deadzone.value) / 100;
+
+  const [lx, ly] = applyDeadzone(pad.axes[0] || 0, pad.axes[1] || 0, dz);
+  const [rx, ry] = applyDeadzone(pad.axes[2] || 0, pad.axes[3] || 0, dz);
+  els.stickL.style.transform = "translate(calc(-50% + " + (lx * 62).toFixed(1) + "px), calc(-50% + " + (ly * 62).toFixed(1) + "px))";
+  els.stickR.style.transform = "translate(calc(-50% + " + (rx * 62).toFixed(1) + "px), calc(-50% + " + (ry * 62).toFixed(1) + "px))";
+  els.stickLVals.textContent = (pad.axes[0] || 0).toFixed(2) + ", " + (pad.axes[1] || 0).toFixed(2);
+  els.stickRVals.textContent = (pad.axes[2] || 0).toFixed(2) + ", " + (pad.axes[3] || 0).toFixed(2);
+  els.stickL3.hidden = !pressed(BTN.l3);
+  els.stickR3.hidden = !pressed(BTN.r3);
+
+  const l2 = b[BTN.l2] ? b[BTN.l2].value : 0;
+  const r2 = b[BTN.r2] ? b[BTN.r2].value : 0;
+  els.trigL2.style.width = (l2 * 100).toFixed(1) + "%";
+  els.trigR2.style.width = (r2 * 100).toFixed(1) + "%";
+  els.trigL2Val.textContent = l2.toFixed(2);
+  els.trigR2Val.textContent = r2.toFixed(2);
+  setPressed(els.chipL1, pressed(BTN.l1));
+  setPressed(els.chipR1, pressed(BTN.r1));
+
+  setPressed(els.btnCross, pressed(BTN.cross));
+  setPressed(els.btnCircle, pressed(BTN.circle));
+  setPressed(els.btnSquare, pressed(BTN.square));
+  setPressed(els.btnTriangle, pressed(BTN.triangle));
+  setPressed(els.btnDUp, pressed(BTN.dUp));
+  setPressed(els.btnDDown, pressed(BTN.dDown));
+  setPressed(els.btnDLeft, pressed(BTN.dLeft));
+  setPressed(els.btnDRight, pressed(BTN.dRight));
+  setPressed(els.chipCreate, pressed(BTN.create));
+  setPressed(els.chipOptions, pressed(BTN.options));
+  setPressed(els.chipTouch, pressed(BTN.touch));
+  setPressed(els.chipPS, pressed(BTN.ps));
+
+  const pressedNames = NAMES.filter((_, i) => pressed(i));
+  els.roPressed.textContent = pressedNames.length ? pressedNames.join(", ") : "—";
+  els.roAxes.textContent = pad.axes.map((a) => a.toFixed(3)).join("  ");
+
+  // Battery is not part of the standard Gamepad API; show it only when
+  // the browser exposes it (Chrome does on some platforms).
+  if (pad.battery && typeof pad.battery.level === "number") {
+    const pct = Math.round(pad.battery.level * 100);
+    els.padBattery.textContent = "Battery " + pct + "%" + (pad.battery.charging ? " · Charging" : "");
+  } else {
+    els.padBattery.textContent = "";
+  }
+
+  const hasRumble = !!(pad.vibrationActuator && typeof pad.vibrationActuator.playEffect === "function");
+  els.rumbleBtn.disabled = !hasRumble;
+  els.rumbleNote.textContent = hasRumble
+    ? "Dual-rumble through the Gamepad API vibration actuator."
+    : "This browser exposes no rumble actuator for this pad (Chrome/Edge do).";
+}
+
+function snapshotOf(pad) {
+  let s = pad.axes.map((a) => a.toFixed(3)).join(",");
+  for (const btn of pad.buttons) s += "|" + (btn ? btn.value.toFixed(3) : "0");
+  return s;
+}
+
+function frame(now) {
+  const pad = pickPad();
+  currentPad = pad;
+  if (pad) {
+    els.emptyState.hidden = true;
+    els.padView.hidden = false;
+    if (els.padTitle.dataset.index !== String(pad.index)) {
+      els.padTitle.dataset.index = String(pad.index);
+      els.padTitle.textContent = shortLabel(pad.id);
+      els.padId.textContent = pad.id;
+    }
+    updatePadView(pad);
+    const snap = snapshotOf(pad);
+    if (snap !== prevSnapshot) {
+      prevSnapshot = snap;
+      changeTimes.push(now);
+    }
+  } else {
+    els.emptyState.hidden = false;
+    els.padView.hidden = true;
+    prevSnapshot = "";
+  }
+  changeTimes = changeTimes.filter((t) => now - t < 1000);
+  els.roRate.textContent = changeTimes.length + " updates/s";
+  requestAnimationFrame(frame);
+}
+
+renderPadList();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
