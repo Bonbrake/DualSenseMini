@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [2.9.3] - 2026-12-15
+
+### Fixed
+
+- Re-parking after a focused raise could still spin a CPU core when a widget (e.g. a fading scrollbar) requested a repaint on the hide pass; the hide now waits for a pass with no repaint outstanding and skips building the UI on the hide pass
+
+### Added
+
+- `scripts/smoke.ps1`: tray-park regression check (parked/minimized CPU near zero, tray-click and second-launch show) - run it after building, before releasing
+
+### Changed
+
+- Release profile uses thin LTO instead of fat LTO with one codegen unit: much faster, more reliable CI builds for a slightly larger binary
+
 ## [2.9.2] - 2026-12-15
 
 ### Fixed

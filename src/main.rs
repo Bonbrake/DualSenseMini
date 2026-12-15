@@ -2860,16 +2860,18 @@ impl eframe::App for App {
             self.quitting = true;
             self.quitting_since = Some(Instant::now());
         }
-        // Second phase of tray parking: hide two frames after the
-        // WM_CLOSE frame, not on it or the next one. The close input
-        // queues a settle repaint that lands on the frame after it;
-        // hiding while that request is still queued would let it
-        // come due on the hidden window, where it never delivers -
-        // leaving eframe's loop busy-spinning at 100% CPU with
-        // update() frozen. Two frames on, the queue is drained.
+        // Second phase of tray parking: hide on the first frame at
+        // least two frames after WM_CLOSE whose begin found no
+        // repaint outstanding. The close input queues a settle
+        // repaint, and any widget can queue another (e.g. a fading
+        // scrollbar): hiding while one is queued lets it come due
+        // on the hidden window, where it never delivers - leaving
+        // eframe's loop busy-spinning at 100% CPU with update()
+        // frozen. The gate below waits for a clean pass instead of
+        // counting fixed frames.
         if self.window_state.load(Ordering::Relaxed) == WIN_PARKING {
             self.park_frames = self.park_frames.saturating_add(1);
-            if self.park_frames >= 2 {
+            if self.park_frames >= 2 && !ctx.has_requested_repaint() {
                 self.park_frames = 0;
                 if self.quitting {
                     self.window_state.store(WIN_VISIBLE, Ordering::Relaxed);
@@ -2888,6 +2890,15 @@ impl eframe::App for App {
                             ShowWindow(hwnd, 0); // SW_HIDE
                         }
                     }
+                    // Seed the far-future entry now, while the recorded
+                    // delay is still MAX: afterwards a widget zero-delay
+                    // request would block the kick thread's entry,
+                    // because egui only escalates to earlier times.
+                    ctx.request_repaint_after(Duration::from_secs(30 * 86_400));
+                    // Skip building the UI on the hide pass: any widget
+                    // repaint request here would come due on the hidden
+                    // window and strand the loop spinning.
+                    return;
                 }
             }
         }
