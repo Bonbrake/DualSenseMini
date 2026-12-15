@@ -137,7 +137,13 @@ fn enable_xbox(
     }
 }
 
-fn disable_xbox(entry: &DeviceEntry, cfg: &Arc<Mutex<Config>>, log_tx: &mpsc::Sender<String>, silent: bool, persist: bool) {
+fn disable_xbox(
+    entry: &DeviceEntry,
+    cfg: &Arc<Mutex<Config>>,
+    log_tx: &mpsc::Sender<String>,
+    silent: bool,
+    persist: bool,
+) {
     let taken_sink = entry.sink_holder.lock().unwrap().take();
     let had = taken_sink.is_some();
     drop(taken_sink);
@@ -153,7 +159,10 @@ fn disable_xbox(entry: &DeviceEntry, cfg: &Arc<Mutex<Config>>, log_tx: &mpsc::Se
         }
     }
     if had && !silent {
-        let _ = log_tx.send(format!("Xbox 360 mode OFF for {}", hid::short_id(&entry.id)));
+        let _ = log_tx.send(format!(
+            "Xbox 360 mode OFF for {}",
+            hid::short_id(&entry.id)
+        ));
     }
 }
 
@@ -189,16 +198,10 @@ fn identity_tokens(mac: Option<&str>, serial: Option<&str>) -> Vec<String> {
     out
 }
 
-fn entry_tokens_match(
-    map: &HashMap<String, Arc<DeviceEntry>>,
-    tokens: &[String],
-) -> bool {
+fn entry_tokens_match(map: &HashMap<String, Arc<DeviceEntry>>, tokens: &[String]) -> bool {
     !tokens.is_empty()
         && map.values().any(|e| {
-            let et = identity_tokens(
-                e.core.info.mac.as_deref(),
-                e.core.info.serial.as_deref(),
-            );
+            let et = identity_tokens(e.core.info.mac.as_deref(), e.core.info.serial.as_deref());
             tokens.iter().any(|t| et.contains(t))
         })
 }
@@ -247,7 +250,9 @@ fn scan_devices(
     }
     found.sort_by_key(|d| d.usage);
     let found_paths: HashSet<String> = found.iter().map(|d| d.path.clone()).collect();
-    suppressed.borrow_mut().retain(|_, exp| Instant::now() < *exp);
+    suppressed
+        .borrow_mut()
+        .retain(|_, exp| Instant::now() < *exp);
     failures
         .borrow_mut()
         .retain(|p, t| found_paths.contains(p) || t.elapsed() < Duration::from_secs(10));
@@ -282,7 +287,9 @@ fn scan_devices(
             disable_xbox(&e, cfg, log_tx, true, false);
             e.core.close();
             if found_paths.contains(&e.core.info.path) {
-                failures.borrow_mut().insert(e.core.info.path.clone(), Instant::now());
+                failures
+                    .borrow_mut()
+                    .insert(e.core.info.path.clone(), Instant::now());
             }
             misses.borrow_mut().remove(&id);
             let _ = log_tx.send(format!("DualSense disconnected: {}", hid::short_id(&id)));
@@ -421,11 +428,21 @@ fn scan_devices(
                 let label = format!(
                     "DualSense {} {}",
                     if info.bt { "Bluetooth" } else { "USB-C" },
-                    hid::short_id(info.mac.as_deref().or(info.serial.as_deref()).unwrap_or(&id))
+                    hid::short_id(
+                        info.mac
+                            .as_deref()
+                            .or(info.serial.as_deref())
+                            .unwrap_or(&id)
+                    )
                 );
                 *core_slot.lock().unwrap() = Some(core.clone());
-                let init_ok = core.send_output(0, 0, led_pct, (rgb_init[0], rgb_init[1], rgb_init[2]));
-                let init_player_ok = core.send_player_leds(if player_on { hid::PLAYER_LEDS_ON } else { hid::PLAYER_LEDS_OFF });
+                let init_ok =
+                    core.send_output(0, 0, led_pct, (rgb_init[0], rgb_init[1], rgb_init[2]));
+                let init_player_ok = core.send_player_leds(if player_on {
+                    hid::PLAYER_LEDS_ON
+                } else {
+                    hid::PLAYER_LEDS_OFF
+                });
                 if !init_ok || !init_player_ok {
                     let _ = log_tx.send(format!(
                         "initial LED write failed for {}",
@@ -447,7 +464,8 @@ fn scan_devices(
                 // of orphaning its reader.
                 let inserted = {
                     let mut map = devices.lock().unwrap();
-                    if map.len() >= 4 || map.contains_key(&id) || entry_tokens_match(&map, &tokens) {
+                    if map.len() >= 4 || map.contains_key(&id) || entry_tokens_match(&map, &tokens)
+                    {
                         false
                     } else {
                         map.insert(id.clone(), entry.clone());
@@ -530,7 +548,10 @@ fn handle_cmd(
                         let exp = Instant::now() + Duration::from_secs(30);
                         let mut sup = suppressed.borrow_mut();
                         sup.insert(id.clone(), exp);
-                        for t in identity_tokens(e.core.info.mac.as_deref(), e.core.info.serial.as_deref()) {
+                        for t in identity_tokens(
+                            e.core.info.mac.as_deref(),
+                            e.core.info.serial.as_deref(),
+                        ) {
                             sup.insert(t, exp);
                         }
                     }
@@ -585,10 +606,17 @@ fn handle_cmd(
                     pct,
                     (rgb[0], rgb[1], rgb[2]),
                 );
-                let player_ok = e.core.send_player_leds(if player_on { hid::PLAYER_LEDS_ON } else { hid::PLAYER_LEDS_OFF });
+                let player_ok = e.core.send_player_leds(if player_on {
+                    hid::PLAYER_LEDS_ON
+                } else {
+                    hid::PLAYER_LEDS_OFF
+                });
                 e.settings.lock().unwrap().last_write_ok = ok && player_ok;
                 if !ok || !player_ok {
-                    let _ = log_tx.send(format!("LED update for {}: write failed", hid::short_id(&id)));
+                    let _ = log_tx.send(format!(
+                        "LED update for {}: write failed",
+                        hid::short_id(&id)
+                    ));
                 }
             }
         }
@@ -615,9 +643,11 @@ fn run_manager(
 ) {
     let _guard = ManagerDoneGuard(done.clone());
     let mut last_scan = Instant::now() - Duration::from_secs(2);
-    let suppressed: std::cell::RefCell<HashMap<String, Instant>> = std::cell::RefCell::new(HashMap::new());
+    let suppressed: std::cell::RefCell<HashMap<String, Instant>> =
+        std::cell::RefCell::new(HashMap::new());
     let misses: std::cell::RefCell<HashMap<String, u32>> = std::cell::RefCell::new(HashMap::new());
-    let failures: std::cell::RefCell<HashMap<String, Instant>> = std::cell::RefCell::new(HashMap::new());
+    let failures: std::cell::RefCell<HashMap<String, Instant>> =
+        std::cell::RefCell::new(HashMap::new());
     // Block on the channel until a command arrives or the next scan is
     // due: no fixed-interval polling loop burning wakeups at idle.
     let dispatch = |c: Cmd| {
@@ -653,7 +683,8 @@ fn run_manager(
             Err(mpsc::RecvTimeoutError::Disconnected) => shutdown = true,
         }
         if shutdown {
-            let entries: Vec<Arc<DeviceEntry>> = devices.lock().unwrap().drain().map(|(_, v)| v).collect();
+            let entries: Vec<Arc<DeviceEntry>> =
+                devices.lock().unwrap().drain().map(|(_, v)| v).collect();
             for e in entries {
                 let taken_sink = e.sink_holder.lock().unwrap().take();
                 drop(taken_sink);
@@ -673,7 +704,14 @@ fn run_manager(
         if last_scan.elapsed() >= Duration::from_secs(1) {
             let log_tx_scan = log_tx.clone();
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                scan_devices(&cfg, &devices, &log_tx_scan, &suppressed, &misses, &failures);
+                scan_devices(
+                    &cfg,
+                    &devices,
+                    &log_tx_scan,
+                    &suppressed,
+                    &misses,
+                    &failures,
+                );
             }));
             if res.is_err() {
                 let _ = log_tx.send("scan panicked (recovered)".to_string());
@@ -687,13 +725,13 @@ fn set_autostart(on: bool) -> bool {
     let Some(lib) = hid::load_library("advapi32.dll") else {
         return false;
     };
-    type FnOpen =
-        unsafe extern "system" fn(usize, *const u16, u32, u32, *mut usize) -> i32;
-    type FnSet =
-        unsafe extern "system" fn(usize, *const u16, u32, u32, *const u8, u32) -> i32;
+    type FnOpen = unsafe extern "system" fn(usize, *const u16, u32, u32, *mut usize) -> i32;
+    type FnSet = unsafe extern "system" fn(usize, *const u16, u32, u32, *const u8, u32) -> i32;
     type FnDel = unsafe extern "system" fn(usize, *const u16) -> i32;
     type FnClose = unsafe extern "system" fn(usize) -> i32;
-    let Some(open_addr) = hid::get_proc(lib, "RegOpenKeyExW") else { return false };
+    let Some(open_addr) = hid::get_proc(lib, "RegOpenKeyExW") else {
+        return false;
+    };
     let open: FnOpen = hid::transmute_fn(open_addr);
     let subkey = hid::wide(r"Software\Microsoft\Windows\CurrentVersion\Run");
     const HKCU: usize = 0x8000_0001;
@@ -715,7 +753,14 @@ fn set_autostart(on: bool) -> bool {
                     let data = hid::wide(&quoted);
                     let name = hid::wide("DualSenseMini");
                     let rc = unsafe {
-                        set(key, name.as_ptr(), 0, 1, data.as_ptr() as *const u8, (data.len() * 2) as u32)
+                        set(
+                            key,
+                            name.as_ptr(),
+                            0,
+                            1,
+                            data.as_ptr() as *const u8,
+                            (data.len() * 2) as u32,
+                        )
                     };
                     ok = rc == 0;
                     if !ok {
@@ -765,7 +810,8 @@ fn setup_tray(log_tx: &mpsc::Sender<String>) -> Option<TrayState> {
             // rounded-rectangle SDF: white controller body with two dark sticks
             let qx = (x as f32 - 16.0).abs() - 7.0;
             let qy = (y as f32 - 16.0).abs() - 1.0;
-            let sdf = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - 7.0;
+            let sdf =
+                (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - 7.0;
             let d1 = (x as f32 - 10.0).powi(2) + (y as f32 - 17.0).powi(2);
             let d2 = (x as f32 - 22.0).powi(2) + (y as f32 - 17.0).powi(2);
             if sdf < 0.0 {
@@ -785,15 +831,22 @@ fn setup_tray(log_tx: &mpsc::Sender<String>) -> Option<TrayState> {
     let icon = match Icon::from_rgba(rgba, 32, 32) {
         Ok(i) => i,
         Err(e) => {
-            let _ = log_tx.send(format!("tray icon unavailable ({e}); closing the window will quit"));
+            let _ = log_tx.send(format!(
+                "tray icon unavailable ({e}); closing the window will quit"
+            ));
             return None;
         }
     };
     let menu = Menu::new();
     let show_item = MenuItem::new("Show DualSenseMini", true, None);
     let quit_item = MenuItem::new("Quit", true, None);
-    if let Err(e) = menu.append(&show_item).and_then(|()| menu.append(&quit_item)) {
-        let _ = log_tx.send(format!("tray menu unavailable ({e}); closing the window will quit"));
+    if let Err(e) = menu
+        .append(&show_item)
+        .and_then(|()| menu.append(&quit_item))
+    {
+        let _ = log_tx.send(format!(
+            "tray menu unavailable ({e}); closing the window will quit"
+        ));
         return None;
     }
     let show_id = show_item.id().clone();
@@ -806,7 +859,9 @@ fn setup_tray(log_tx: &mpsc::Sender<String>) -> Option<TrayState> {
     {
         Ok(t) => t,
         Err(e) => {
-            let _ = log_tx.send(format!("tray unavailable ({e}); closing the window will quit"));
+            let _ = log_tx.send(format!(
+                "tray unavailable ({e}); closing the window will quit"
+            ));
             return None;
         }
     };
@@ -825,8 +880,15 @@ enum UpdateState {
     Idle,
     Checking,
     UpToDate,
-    Available { version: String, zip_url: String, sums_url: String },
-    Downloading { done: u64, total: u64 },
+    Available {
+        version: String,
+        zip_url: String,
+        sums_url: String,
+    },
+    Downloading {
+        done: u64,
+        total: u64,
+    },
     Failed(String),
 }
 
@@ -879,12 +941,7 @@ fn card(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
 
 fn caption(ui: &mut egui::Ui, text: &str) {
     ui.add_space(16.0);
-    ui.label(
-        egui::RichText::new(text)
-            .size(12.0)
-            .strong()
-            .color(TEXT3),
-    );
+    ui.label(egui::RichText::new(text).size(12.0).strong().color(TEXT3));
     ui.add_space(6.0);
 }
 
@@ -892,14 +949,16 @@ fn hairline(ui: &mut egui::Ui) {
     ui.add_space(5.0);
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 1.0), egui::Sense::hover());
-    ui.painter()
-        .hline(rect.x_range(), rect.min.y, egui::Stroke::new(1.0_f32, SEPARATOR));
+    ui.painter().hline(
+        rect.x_range(),
+        rect.min.y,
+        egui::Stroke::new(1.0_f32, SEPARATOR),
+    );
     ui.add_space(5.0);
 }
 
 fn apple_toggle(ui: &mut egui::Ui, on: &mut bool) -> bool {
-    let (rect, resp) =
-        ui.allocate_exact_size(egui::vec2(51.0, 31.0), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(51.0, 31.0), egui::Sense::click());
     if resp.clicked() {
         *on = !*on;
     }
@@ -993,8 +1052,7 @@ fn slider_row(
 ) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
-        let (label_rect, _) =
-            ui.allocate_exact_size(egui::vec2(120.0, 18.0), egui::Sense::hover());
+        let (label_rect, _) = ui.allocate_exact_size(egui::vec2(120.0, 18.0), egui::Sense::hover());
         ui.painter().text(
             label_rect.left_center(),
             egui::Align2::LEFT_CENTER,
@@ -1004,11 +1062,17 @@ fn slider_row(
         );
         let w = (ui.available_width() - 52.0).clamp(140.0, 560.0);
         ui.style_mut().spacing.slider_width = w;
-        if ui.add(egui::Slider::new(value, min..=max).step_by(1.0).show_value(false)).changed() {
+        if ui
+            .add(
+                egui::Slider::new(value, min..=max)
+                    .step_by(1.0)
+                    .show_value(false),
+            )
+            .changed()
+        {
             changed = true;
         }
-        let (vrect, _) =
-            ui.allocate_exact_size(egui::vec2(44.0, 18.0), egui::Sense::hover());
+        let (vrect, _) = ui.allocate_exact_size(egui::vec2(44.0, 18.0), egui::Sense::hover());
         ui.painter().text(
             vrect.right_center(),
             egui::Align2::RIGHT_CENTER,
@@ -1021,8 +1085,7 @@ fn slider_row(
 }
 
 fn battery_capsule(ui: &mut egui::Ui, pct: Option<u8>, charging: bool) {
-    let (rect, _) =
-        ui.allocate_exact_size(egui::vec2(29.0, 13.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(29.0, 13.0), egui::Sense::hover());
     let Some(p) = pct else {
         // Empty outline keeps the row layout stable when a pad reports
         // no battery (minimal Bluetooth mode).
@@ -1068,8 +1131,7 @@ fn battery_capsule(ui: &mut egui::Ui, pct: Option<u8>, charging: bool) {
 
 fn live_row(ui: &mut egui::Ui, label: &str, value: &str, color: Color32) {
     ui.horizontal(|ui| {
-        let (r, _) =
-            ui.allocate_exact_size(egui::vec2(150.0, 18.0), egui::Sense::hover());
+        let (r, _) = ui.allocate_exact_size(egui::vec2(150.0, 18.0), egui::Sense::hover());
         ui.painter().text(
             r.left_center(),
             egui::Align2::LEFT_CENTER,
@@ -1123,7 +1185,9 @@ impl App {
         {
             let mut fonts = egui::FontDefinitions::default();
             if let Ok(b) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
-                fonts.font_data.insert("segoe".into(), egui::FontData::from_owned(b));
+                fonts
+                    .font_data
+                    .insert("segoe".into(), egui::FontData::from_owned(b));
                 fonts
                     .families
                     .get_mut(&egui::FontFamily::Proportional)
@@ -1131,7 +1195,9 @@ impl App {
                     .insert(0, "segoe".into());
             }
             if let Ok(b) = std::fs::read(r"C:\Windows\Fonts\segoeuib.ttf") {
-                fonts.font_data.insert("segoe-bold".into(), egui::FontData::from_owned(b));
+                fonts
+                    .font_data
+                    .insert("segoe-bold".into(), egui::FontData::from_owned(b));
                 fonts
                     .families
                     .get_mut(&egui::FontFamily::Proportional)
@@ -1206,7 +1272,11 @@ impl App {
             show_event: {
                 let name = hid::wide("Local\\DualSenseMiniShow");
                 let h = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, name.as_ptr()) };
-                if h.is_null() { 0 } else { h as usize }
+                if h.is_null() {
+                    0
+                } else {
+                    h as usize
+                }
             },
         };
         // A hidden window may not run update() frames at all (eframe
@@ -1267,7 +1337,10 @@ impl App {
                     last_write_ok: true,
                 })),
             });
-            app.devices.lock().unwrap().insert("demo".to_string(), entry);
+            app.devices
+                .lock()
+                .unwrap()
+                .insert("demo".to_string(), entry);
             app.nav = Some("demo".to_string());
             let _ = std::thread::Builder::new()
                 .name("ds-demo".to_string())
@@ -1325,7 +1398,9 @@ impl App {
                 });
             app.push_log("Demo mode: simulated input - no pad connected".to_string());
         }
-        app.push_log("DualSenseMini started. Wake a pad with the PS button if none listed.".to_string());
+        app.push_log(
+            "DualSenseMini started. Wake a pad with the PS button if none listed.".to_string(),
+        );
         if app.show_event == 0 {
             app.push_log("second-launch show event unavailable".to_string());
         }
@@ -1408,8 +1483,7 @@ impl App {
             }
             out
         };
-        let mut recent: Vec<String> =
-            self.logs.iter().rev().take(15).map(|s| scrub(s)).collect();
+        let mut recent: Vec<String> = self.logs.iter().rev().take(15).map(|s| scrub(s)).collect();
         recent.reverse();
         let trimmed = self.report_body.trim();
         let shown: String = trimmed.chars().take(1500).collect();
@@ -1474,7 +1548,8 @@ impl App {
         } = std::mem::replace(
             &mut self.update_state,
             UpdateState::Downloading { done: 0, total: 0 },
-        ) else {
+        )
+        else {
             return;
         };
         let (tx, rx) = mpsc::channel();
@@ -1503,7 +1578,10 @@ impl App {
         let mut quit = false;
         if let Some(tray) = &self.tray {
             while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
-                if matches!(ev, TrayIconEvent::Click { .. } | TrayIconEvent::DoubleClick { .. }) {
+                if matches!(
+                    ev,
+                    TrayIconEvent::Click { .. } | TrayIconEvent::DoubleClick { .. }
+                ) {
                     show = true;
                 }
             }
@@ -1592,11 +1670,7 @@ impl App {
 
         ui.label(egui::RichText::new(label).size(27.0).strong().color(TEXT1));
         ui.add_space(2.0);
-        ui.label(
-            egui::RichText::new(subtitle_txt)
-                .size(13.0)
-                .color(TEXT2),
-        );
+        ui.label(egui::RichText::new(subtitle_txt).size(13.0).color(TEXT2));
 
         caption(ui, "STATUS");
         card(ui, |ui| {
@@ -1606,7 +1680,9 @@ impl App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
                         egui::RichText::new(match st.battery_pct {
-                            Some(p) => format!("{p}%{}", if st.charging { " · Charging" } else { "" }),
+                            Some(p) => {
+                                format!("{p}%{}", if st.charging { " · Charging" } else { "" })
+                            }
                             None => "Unknown".to_string(),
                         })
                         .size(14.0)
@@ -1683,23 +1759,24 @@ impl App {
                     ("Cyan", [0, 220, 255]),
                 ] {
                     let selected = settings.rgb == col;
-                    let lum = (0.299f32 * col[0] as f32 + 0.587f32 * col[1] as f32 + 0.114f32 * col[2] as f32) / 255.0f32;
+                    let lum = (0.299f32 * col[0] as f32
+                        + 0.587f32 * col[1] as f32
+                        + 0.114f32 * col[2] as f32)
+                        / 255.0f32;
                     let txt = if lum > 0.6 {
                         ON_BRIGHT_DARK
                     } else {
                         Color32::WHITE
                     };
-                    let btn = egui::Button::new(
-                        egui::RichText::new(name).size(13.0).color(txt),
-                    )
-                    .fill(Color32::from_rgb(col[0], col[1], col[2]))
-                    .rounding(egui::Rounding::same(6.0))
-                    .stroke(if selected {
-                        egui::Stroke::new(2.0_f32, TEXT1)
-                    } else {
-                        egui::Stroke::new(1.0_f32, SEPARATOR)
-                    })
-                    .min_size(egui::vec2(84.0, 30.0));
+                    let btn = egui::Button::new(egui::RichText::new(name).size(13.0).color(txt))
+                        .fill(Color32::from_rgb(col[0], col[1], col[2]))
+                        .rounding(egui::Rounding::same(6.0))
+                        .stroke(if selected {
+                            egui::Stroke::new(2.0_f32, TEXT1)
+                        } else {
+                            egui::Stroke::new(1.0_f32, SEPARATOR)
+                        })
+                        .min_size(egui::vec2(84.0, 30.0));
                     if ui.add(btn).clicked() {
                         self.send_cmd(Cmd::SetLed(
                             id.clone(),
@@ -1723,12 +1800,7 @@ impl App {
             hairline(ui);
             let mut pon = settings.player_on;
             if toggle_row(ui, "Player LED", &mut pon) {
-                self.send_cmd(Cmd::SetLed(
-                    id.clone(),
-                    settings.led_pct,
-                    pon,
-                    settings.rgb,
-                ));
+                self.send_cmd(Cmd::SetLed(id.clone(), settings.led_pct, pon, settings.rgb));
             }
             ui.label(
                 egui::RichText::new(
@@ -1769,7 +1841,9 @@ impl App {
                     .color(TEXT2),
                 );
                 ui.hyperlink_to(
-                    egui::RichText::new("Download ViGEmBus").size(12.0).underline(),
+                    egui::RichText::new("Download ViGEmBus")
+                        .size(12.0)
+                        .underline(),
                     "https://github.com/nefarius/ViGEmBus/releases",
                 );
             }
@@ -1782,14 +1856,11 @@ impl App {
                         .color(TEXT1),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let btn = egui::Button::new(
-                        egui::RichText::new("Test")
-                            .size(13.0)
-                            .color(TEXT1),
-                    )
-                    .fill(BUTTON_BG)
-                    .rounding(egui::Rounding::same(6.0))
-                    .min_size(egui::vec2(72.0, 28.0));
+                    let btn =
+                        egui::Button::new(egui::RichText::new("Test").size(13.0).color(TEXT1))
+                            .fill(BUTTON_BG)
+                            .rounding(egui::Rounding::same(6.0))
+                            .min_size(egui::vec2(72.0, 28.0));
                     if ui.add(btn).clicked() {
                         self.send_cmd(Cmd::TestVibration(id.clone()));
                     }
@@ -1949,7 +2020,12 @@ impl App {
         let mut pending_reset = false;
         let mut pending_log: Option<String> = None;
 
-        ui.label(egui::RichText::new("General").size(27.0).strong().color(TEXT1));
+        ui.label(
+            egui::RichText::new("General")
+                .size(27.0)
+                .strong()
+                .color(TEXT1),
+        );
         ui.add_space(2.0);
         ui.label(
             egui::RichText::new(if entries.is_empty() {
@@ -2001,7 +2077,9 @@ impl App {
                     .color(TEXT2),
                 );
                 ui.hyperlink_to(
-                    egui::RichText::new("Download ViGEmBus from GitHub").size(12.0).underline(),
+                    egui::RichText::new("Download ViGEmBus from GitHub")
+                        .size(12.0)
+                        .underline(),
                     "https://github.com/nefarius/ViGEmBus/releases",
                 );
                 ui.add_space(4.0);
@@ -2049,7 +2127,9 @@ impl App {
                     .color(TEXT2),
                 );
                 ui.hyperlink_to(
-                    egui::RichText::new("Open Bluetooth settings").size(12.0).underline(),
+                    egui::RichText::new("Open Bluetooth settings")
+                        .size(12.0)
+                        .underline(),
                     "ms-settings:bluetooth",
                 );
             } else {
@@ -2062,11 +2142,8 @@ impl App {
                         pending_nav = Some(e.id.clone());
                     }
                     if resp.hovered() {
-                        ui.painter().rect_filled(
-                            rect,
-                            egui::Rounding::same(6.0),
-                            NAV_HOVER_BG,
-                        );
+                        ui.painter()
+                            .rect_filled(rect, egui::Rounding::same(6.0), NAV_HOVER_BG);
                     }
                     if resp.has_focus() {
                         ui.painter().rect_stroke(
@@ -2079,7 +2156,11 @@ impl App {
                     pnt.text(
                         egui::pos2(rect.min.x, rect.center().y),
                         egui::Align2::LEFT_CENTER,
-                        if e.bt { "DualSense Bluetooth" } else { "DualSense USB-C" },
+                        if e.bt {
+                            "DualSense Bluetooth"
+                        } else {
+                            "DualSense USB-C"
+                        },
                         egui::FontId::new(14.0, egui::FontFamily::Proportional),
                         TEXT1,
                     );
@@ -2108,7 +2189,10 @@ impl App {
                     .color(TEXT1),
             );
             ui.add_space(4.0);
-            let mut poll_idx = POLL_OPTIONS.iter().position(|&(_, v)| v == snap_poll).unwrap_or(0);
+            let mut poll_idx = POLL_OPTIONS
+                .iter()
+                .position(|&(_, v)| v == snap_poll)
+                .unwrap_or(0);
             if segmented(
                 ui,
                 &["No cap", "250 Hz", "125 Hz", "60 Hz", "30 Hz", "15 Hz"],
@@ -2123,7 +2207,11 @@ impl App {
                 pending_log = Some(format!(
                     "virtual pad rate cap = {}{}",
                     POLL_OPTIONS[poll_idx].0,
-                    if saved { "" } else { " (save failed - settings not persisted)" }
+                    if saved {
+                        ""
+                    } else {
+                        " (save failed - settings not persisted)"
+                    }
                 ));
             }
             hairline(ui);
@@ -2168,10 +2256,15 @@ impl App {
                     .color(TEXT1),
             );
             ui.add_space(4.0);
-            let mut idle_idx = IDLE_OPTIONS.iter().position(|&(_, v)| v == snap_idle).unwrap_or(0);
+            let mut idle_idx = IDLE_OPTIONS
+                .iter()
+                .position(|&(_, v)| v == snap_idle)
+                .unwrap_or(0);
             if segmented(
                 ui,
-                &["Off", "1 min", "2 min", "5 min", "10 min", "15 min", "30 min"],
+                &[
+                    "Off", "1 min", "2 min", "5 min", "10 min", "15 min", "30 min",
+                ],
                 &mut idle_idx,
             ) {
                 let v = IDLE_OPTIONS[idle_idx].1;
@@ -2183,7 +2276,11 @@ impl App {
                 pending_log = Some(format!(
                     "auto power-off = {}{}",
                     IDLE_OPTIONS[idle_idx].0,
-                    if saved { "" } else { " (save failed - settings not persisted)" }
+                    if saved {
+                        ""
+                    } else {
+                        " (save failed - settings not persisted)"
+                    }
                 ));
             }
             ui.label(
@@ -2206,7 +2303,11 @@ impl App {
                     "autostart {}{}{}",
                     if on { "on" } else { "off" },
                     if ok { "" } else { " (registry failed)" },
-                    if saved { "" } else { " (save failed - settings not persisted)" }
+                    if saved {
+                        ""
+                    } else {
+                        " (save failed - settings not persisted)"
+                    }
                 ));
             }
             ui.label(
@@ -2235,9 +2336,11 @@ impl App {
                         "Reset to defaults"
                     };
                     let btn = egui::Button::new(
-                        egui::RichText::new(label)
-                            .size(13.0)
-                            .color(if reset_armed { Color32::WHITE } else { TEXT1 }),
+                        egui::RichText::new(label).size(13.0).color(if reset_armed {
+                            Color32::WHITE
+                        } else {
+                            TEXT1
+                        }),
                     )
                     .fill(if reset_armed { APP_RED } else { BUTTON_BG })
                     .rounding(egui::Rounding::same(6.0));
@@ -2331,7 +2434,9 @@ impl App {
             );
             ui.add_space(6.0);
             let report_btn = egui::Button::new(
-                egui::RichText::new("Report an issue\u{2026}").size(13.0).color(TEXT1),
+                egui::RichText::new("Report an issue\u{2026}")
+                    .size(13.0)
+                    .color(TEXT1),
             )
             .fill(BUTTON_BG)
             .rounding(egui::Rounding::same(6.0));
@@ -2437,7 +2542,11 @@ impl App {
             };
             self.push_log(format!(
                 "global settings reset to defaults{}",
-                if saved { "" } else { " (save failed - settings not persisted)" }
+                if saved {
+                    ""
+                } else {
+                    " (save failed - settings not persisted)"
+                }
             ));
         }
         if let Some(id) = pending_nav {
@@ -2500,7 +2609,11 @@ fn try_log_file(line: &str) {
                 let _ = std::fs::rename(&p, &old);
             }
         }
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&p)
+        {
             let _ = writeln!(f, "{line}");
             return;
         }
@@ -2580,7 +2693,6 @@ fn windows_version_uncached() -> String {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-
         let watchdog_expired = self.quitting
             && !self.manager_done.load(Ordering::Relaxed)
             && self
@@ -2689,7 +2801,8 @@ impl eframe::App for App {
             self.push_log(s);
         }
 
-        let mut entries: Vec<Arc<DeviceEntry>> = self.devices.lock().unwrap().values().cloned().collect();
+        let mut entries: Vec<Arc<DeviceEntry>> =
+            self.devices.lock().unwrap().values().cloned().collect();
         entries.sort_by(|a, b| a.id.cmp(&b.id));
 
         // Auto-select a pad that (re)appears after having been absent
@@ -2705,7 +2818,8 @@ impl eframe::App for App {
         // One-time-per-pad low-battery heads-up (lowest battery step,
         // not charging) so a fading pad never dies mid-session silently.
         {
-            self.low_batt_warned.retain(|id| entries.iter().any(|e| &e.id == id));
+            self.low_batt_warned
+                .retain(|id| entries.iter().any(|e| &e.id == id));
             for e in &entries {
                 if self.low_batt_warned.contains(&e.id) {
                     continue;
@@ -2732,7 +2846,9 @@ impl eframe::App for App {
                     .map(|e| {
                         let st = e.core.snapshot_state();
                         let batt = match st.battery_pct {
-                            Some(p) => format!("{p}%{}", if st.charging { " · Charging" } else { "" }),
+                            Some(p) => {
+                                format!("{p}%{}", if st.charging { " · Charging" } else { "" })
+                            }
                             None => "Battery unknown".to_string(),
                         };
                         format!("{} · {}", e.label, batt)
@@ -3074,16 +3190,14 @@ impl eframe::App for App {
                     area = area.vertical_scroll_offset(540.0);
                     self.demo_scrolled = true;
                 }
-                area.show(ui, |ui| {
-                    match &selected_entry {
-                        Some(entry) => {
-                            let entry = entry.clone();
-                            self.draw_pad_detail(ui, &entry);
-                        }
-                        None => {
-                            let all = entries.clone();
-                            self.draw_general(ui, &all);
-                        }
+                area.show(ui, |ui| match &selected_entry {
+                    Some(entry) => {
+                        let entry = entry.clone();
+                        self.draw_pad_detail(ui, &entry);
+                    }
+                    None => {
+                        let all = entries.clone();
+                        self.draw_general(ui, &all);
                     }
                 });
             });
@@ -3188,15 +3302,20 @@ impl eframe::App for App {
         // idle auto-disconnect
         let idle_min = self.cfg.lock().unwrap().idle_min;
         if idle_min > 0 {
-            self.sent_off.retain(|id, _| entries.iter().any(|e| &e.id == id));
+            self.sent_off
+                .retain(|id, _| entries.iter().any(|e| &e.id == id));
             for e in &entries {
                 if !e.bt {
                     continue;
                 }
-                let idle_ms = hid::now_ms().saturating_sub(e.core.last_active_ms.load(Ordering::Relaxed));
+                let idle_ms =
+                    hid::now_ms().saturating_sub(e.core.last_active_ms.load(Ordering::Relaxed));
                 if idle_ms > (idle_min as u64) * 60_000 && !self.sent_off.contains_key(&e.id) {
                     self.sent_off.insert(e.id.clone(), Instant::now());
-                    self.push_log(format!("idle {idle_min} min: powering off {}", hid::short_id(&e.id)));
+                    self.push_log(format!(
+                        "idle {idle_min} min: powering off {}",
+                        hid::short_id(&e.id)
+                    ));
                     self.send_cmd(Cmd::PowerOff(e.id.clone()));
                 }
             }
@@ -3218,8 +3337,7 @@ impl eframe::App for App {
         if ctx.input(|i| i.viewport().focused) == Some(true) {
             self.window_hidden = false;
         }
-        let hidden = self.window_hidden
-            || ctx.input(|i| i.viewport().minimized) == Some(true);
+        let hidden = self.window_hidden || ctx.input(|i| i.viewport().minimized) == Some(true);
         let fast = !hidden
             && (self.quitting
                 || self.show_report
@@ -3262,17 +3380,17 @@ fn main() {
     // Clear first so a stale ERROR_ALREADY_EXISTS from startup cannot make
     // the first launch exit, and read it back immediately after the call.
     unsafe { SetLastError(0) };
-    let mut _instance_mutex =
-        unsafe { CreateMutexW(std::ptr::null_mut(), 0, mutex_name.as_ptr()) };
+    let mut _instance_mutex = unsafe { CreateMutexW(std::ptr::null_mut(), 0, mutex_name.as_ptr()) };
     let mut create_error = hid::last_error();
     if create_error == 183 && std::env::var_os("DUALSENSEMINI_UPDATED").is_some() {
         // Update restart: the old process exits right after spawning
         // us; wait for it to release the mutex instead of bouncing off.
         for _ in 0..50 {
             std::thread::sleep(Duration::from_millis(100));
-            unsafe { SetLastError(0); }
-            _instance_mutex =
-                unsafe { CreateMutexW(std::ptr::null_mut(), 0, mutex_name.as_ptr()) };
+            unsafe {
+                SetLastError(0);
+            }
+            _instance_mutex = unsafe { CreateMutexW(std::ptr::null_mut(), 0, mutex_name.as_ptr()) };
             create_error = hid::last_error();
             if !_instance_mutex.is_null() && create_error != 183 {
                 break;
@@ -3329,7 +3447,9 @@ fn main() {
         let (tx, rx) = mpsc::channel();
         update::fetch_latest(tx);
         match rx.recv() {
-            Ok(update::UpdateEvent::Available { zip_url, sums_url, .. }) => {
+            Ok(update::UpdateEvent::Available {
+                zip_url, sums_url, ..
+            }) => {
                 let (tx2, rx2) = mpsc::channel();
                 update::download_and_verify(tx2, zip_url, sums_url);
                 match rx2.recv() {

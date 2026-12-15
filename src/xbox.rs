@@ -1,5 +1,8 @@
 //! Virtual Xbox 360 pad via ViGEmClient.dll (loaded dynamically).
-use crate::hid::{self, InputState, B_CIRCLE, B_CREATE, B_CROSS, B_L1, B_L3, B_OPTIONS, B_PS, B_R1, B_R3, B_SQUARE, B_TRIANGLE};
+use crate::hid::{
+    self, InputState, B_CIRCLE, B_CREATE, B_CROSS, B_L1, B_L3, B_OPTIONS, B_PS, B_R1, B_R3,
+    B_SQUARE, B_TRIANGLE,
+};
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -89,11 +92,16 @@ fn load_api() -> Result<&'static VigemApi, String> {
     // not block trying the remaining candidates.
     fn resolve(lib: usize) -> Option<VigemApi> {
         let need = |name: &str| hid::get_proc(lib, name);
-        let register_notif = ["vigem_target_x360_register_notification", "vigem_target_register_notification", "vigem_register_notification", "vigem_target_set_notification"]
-            .iter()
-            .filter_map(|n| hid::get_proc(lib, n))
-            .next()
-            .map(hid::transmute_fn);
+        let register_notif = [
+            "vigem_target_x360_register_notification",
+            "vigem_target_register_notification",
+            "vigem_register_notification",
+            "vigem_target_set_notification",
+        ]
+        .iter()
+        .filter_map(|n| hid::get_proc(lib, n))
+        .next()
+        .map(hid::transmute_fn);
         Some(VigemApi {
             alloc: hid::transmute_fn(need("vigem_alloc")?),
             free: hid::transmute_fn(need("vigem_free")?),
@@ -154,9 +162,8 @@ unsafe extern "system" fn notif_trampoline(
     if !user.is_null() {
         let holder = &*(user as *const RumbleHolder);
         // A panicking callback must never unwind across the FFI boundary.
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (holder.cb)(
-            large, small,
-        )));
+        let _ =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (holder.cb)(large, small)));
     }
 }
 
@@ -185,7 +192,9 @@ impl XboxSink {
         let err = unsafe { (api.connect)(client) };
         if !ok_code(err) {
             unsafe { (api.free)(client) };
-            return Err(format!("vigem_connect failed: 0x{err:08X} (ViGEmBus driver running?)"));
+            return Err(format!(
+                "vigem_connect failed: 0x{err:08X} (ViGEmBus driver running?)"
+            ));
         }
         let holder = Box::new(RumbleHolder { cb: on_rumble });
         let user = &*holder as *const RumbleHolder as *mut c_void;
@@ -251,24 +260,54 @@ impl XboxSink {
         let (lx, ly) = apply(axis(st.lx), axis(st.ly));
         let (rx, ry) = apply(axis(st.rx), axis(st.ry));
         let mut b: u16 = 0;
-        if st.pressed(B_CROSS) { b |= X_A; }
-        if st.pressed(B_CIRCLE) { b |= X_B; }
-        if st.pressed(B_SQUARE) { b |= X_X; }
-        if st.pressed(B_TRIANGLE) { b |= X_Y; }
-        if st.pressed(B_L1) { b |= X_LB; }
-        if st.pressed(B_R1) { b |= X_RB; }
-        if st.pressed(B_CREATE) { b |= X_BACK; }
-        if st.pressed(B_OPTIONS) { b |= X_START; }
-        if st.pressed(B_PS) { b |= X_GUIDE; }
-        if st.pressed(B_L3) { b |= X_L3; }
-        if st.pressed(B_R3) { b |= X_R3; }
+        if st.pressed(B_CROSS) {
+            b |= X_A;
+        }
+        if st.pressed(B_CIRCLE) {
+            b |= X_B;
+        }
+        if st.pressed(B_SQUARE) {
+            b |= X_X;
+        }
+        if st.pressed(B_TRIANGLE) {
+            b |= X_Y;
+        }
+        if st.pressed(B_L1) {
+            b |= X_LB;
+        }
+        if st.pressed(B_R1) {
+            b |= X_RB;
+        }
+        if st.pressed(B_CREATE) {
+            b |= X_BACK;
+        }
+        if st.pressed(B_OPTIONS) {
+            b |= X_START;
+        }
+        if st.pressed(B_PS) {
+            b |= X_GUIDE;
+        }
+        if st.pressed(B_L3) {
+            b |= X_L3;
+        }
+        if st.pressed(B_R3) {
+            b |= X_R3;
+        }
         // L2/R2 digital buttons are carried by the analog triggers below.
         if let Some(hat) = st.hat {
             // 0=N 1=NE 2=E 3=SE 4=S 5=SW 6=W 7=NW
-            if matches!(hat, 0 | 1 | 7) { b |= X_UP; }
-            if matches!(hat, 3..=5) { b |= X_DOWN; }
-            if matches!(hat, 5..=7) { b |= X_LEFT; }
-            if matches!(hat, 1..=3) { b |= X_RIGHT; }
+            if matches!(hat, 0 | 1 | 7) {
+                b |= X_UP;
+            }
+            if matches!(hat, 3..=5) {
+                b |= X_DOWN;
+            }
+            if matches!(hat, 5..=7) {
+                b |= X_LEFT;
+            }
+            if matches!(hat, 1..=3) {
+                b |= X_RIGHT;
+            }
         }
         let report = X360Report {
             buttons: b,

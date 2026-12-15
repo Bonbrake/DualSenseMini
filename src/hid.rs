@@ -184,14 +184,8 @@ impl Default for HidCaps {
 type FnGetClassDevs = unsafe extern "system" fn(*const u8, *const u16, *mut c_void, u32) -> Handle;
 type FnEnumInterfaces =
     unsafe extern "system" fn(Handle, *mut c_void, *const u8, u32, *mut c_void) -> i32;
-type FnGetDetail = unsafe extern "system" fn(
-    Handle,
-    *mut c_void,
-    *mut u16,
-    u32,
-    *mut u32,
-    *mut c_void,
-) -> i32;
+type FnGetDetail =
+    unsafe extern "system" fn(Handle, *mut c_void, *mut u16, u32, *mut u32, *mut c_void) -> i32;
 type FnDestroy = unsafe extern "system" fn(Handle) -> i32;
 type FnGetAttributes = unsafe extern "system" fn(Handle, *mut HidAttributes) -> i32;
 type FnGetPreparsed = unsafe extern "system" fn(Handle, *mut Handle) -> i32;
@@ -223,7 +217,9 @@ fn setup_api() -> &'static SetupApi {
     API.get_or_init(|| {
         let h = load_library("setupapi.dll").expect("setupapi.dll");
         SetupApi {
-            get_class_devs: transmute_fn(get_proc(h, "SetupDiGetClassDevsW").expect("SetupDiGetClassDevsW")),
+            get_class_devs: transmute_fn(
+                get_proc(h, "SetupDiGetClassDevsW").expect("SetupDiGetClassDevsW"),
+            ),
             enum_interfaces: transmute_fn(
                 get_proc(h, "SetupDiEnumDeviceInterfaces").expect("SetupDiEnumDeviceInterfaces"),
             ),
@@ -231,7 +227,9 @@ fn setup_api() -> &'static SetupApi {
                 get_proc(h, "SetupDiGetDeviceInterfaceDetailW")
                     .expect("SetupDiGetDeviceInterfaceDetailW"),
             ),
-            destroy: transmute_fn(get_proc(h, "SetupDiDestroyDeviceInfoList").expect("SetupDiDestroyDeviceInfoList")),
+            destroy: transmute_fn(
+                get_proc(h, "SetupDiDestroyDeviceInfoList").expect("SetupDiDestroyDeviceInfoList"),
+            ),
         }
     })
 }
@@ -241,9 +239,15 @@ fn hid_api() -> &'static HidApi {
     API.get_or_init(|| {
         let h = load_library("hid.dll").expect("hid.dll");
         HidApi {
-            get_attributes: transmute_fn(get_proc(h, "HidD_GetAttributes").expect("HidD_GetAttributes")),
-            get_preparsed: transmute_fn(get_proc(h, "HidD_GetPreparsedData").expect("HidD_GetPreparsedData")),
-            free_preparsed: transmute_fn(get_proc(h, "HidD_FreePreparsedData").expect("HidD_FreePreparsedData")),
+            get_attributes: transmute_fn(
+                get_proc(h, "HidD_GetAttributes").expect("HidD_GetAttributes"),
+            ),
+            get_preparsed: transmute_fn(
+                get_proc(h, "HidD_GetPreparsedData").expect("HidD_GetPreparsedData"),
+            ),
+            free_preparsed: transmute_fn(
+                get_proc(h, "HidD_FreePreparsedData").expect("HidD_FreePreparsedData"),
+            ),
             get_caps: transmute_fn(get_proc(h, "HidP_GetCaps").expect("HidP_GetCaps")),
             get_feature: transmute_fn(get_proc(h, "HidD_GetFeature").expect("HidD_GetFeature")),
             get_serial: transmute_fn(
@@ -255,7 +259,9 @@ fn hid_api() -> &'static HidApi {
 
 fn paths_for_guid(guid: &[u8; 16], flags: u32) -> Vec<String> {
     let api = setup_api();
-    let devs = unsafe { (api.get_class_devs)(guid.as_ptr(), std::ptr::null(), std::ptr::null_mut(), flags) };
+    let devs = unsafe {
+        (api.get_class_devs)(guid.as_ptr(), std::ptr::null(), std::ptr::null_mut(), flags)
+    };
     if devs.is_null() || devs == INVALID_HANDLE_VALUE {
         return Vec::new();
     }
@@ -311,10 +317,7 @@ fn paths_for_guid(guid: &[u8; 16], flags: u32) -> Vec<String> {
             continue;
         }
         let units: &[u16] = unsafe {
-            std::slice::from_raw_parts(
-                buf.as_ptr().add(4) as *const u16,
-                (buf.len() - 4) / 2,
-            )
+            std::slice::from_raw_parts(buf.as_ptr().add(4) as *const u16, (buf.len() - 4) / 2)
         };
         let end = units.iter().position(|&c| c == 0).unwrap_or(units.len());
         let s = String::from_utf16_lossy(&units[..end]);
@@ -435,10 +438,7 @@ fn bt_mac(mac: &Option<String>, serial: Option<&str>, bt: bool) -> Option<String
     if !bt {
         return None;
     }
-    let hex: String = serial?
-        .chars()
-        .filter(|c| c.is_ascii_hexdigit())
-        .collect();
+    let hex: String = serial?.chars().filter(|c| c.is_ascii_hexdigit()).collect();
     if hex.len() == 12 {
         Some(hex.to_uppercase())
     } else {
@@ -463,7 +463,15 @@ pub struct DevInfo {
 
 fn inspect_path(path: &str) -> Option<DevInfo> {
     let h = open_handle(path, GENERIC_READ | GENERIC_WRITE, false)?;
-    let (attr, caps) = match attrs_caps(h) { Some(v) => v, None => { unsafe { CloseHandle(h as Handle); } return None; } };
+    let (attr, caps) = match attrs_caps(h) {
+        Some(v) => v,
+        None => {
+            unsafe {
+                CloseHandle(h as Handle);
+            }
+            return None;
+        }
+    };
     let serial = get_serial(h);
     unsafe {
         CloseHandle(h as Handle);
@@ -514,7 +522,7 @@ pub(crate) fn demo_state(
         seq,
         battery_pct: Some(85),
         charging: false,
-        fmt: "bt-full"
+        fmt: "bt-full",
     }
 }
 
@@ -634,21 +642,51 @@ fn decode_buttons(b0: u8, b1: u8, b2: u8) -> (Option<u8>, u32) {
     let hatv = b0 & 0x0F;
     let hat = if hatv <= 7 { Some(hatv) } else { None };
     let mut m: u32 = 0;
-    if b0 & 0x10 != 0 { m |= B_SQUARE; }
-    if b0 & 0x20 != 0 { m |= B_CROSS; }
-    if b0 & 0x40 != 0 { m |= B_CIRCLE; }
-    if b0 & 0x80 != 0 { m |= B_TRIANGLE; }
-    if b1 & 0x01 != 0 { m |= B_L1; }
-    if b1 & 0x02 != 0 { m |= B_R1; }
-    if b1 & 0x04 != 0 { m |= B_L2D; }
-    if b1 & 0x08 != 0 { m |= B_R2D; }
-    if b1 & 0x10 != 0 { m |= B_CREATE; }
-    if b1 & 0x20 != 0 { m |= B_OPTIONS; }
-    if b1 & 0x40 != 0 { m |= B_L3; }
-    if b1 & 0x80 != 0 { m |= B_R3; }
-    if b2 & 0x01 != 0 { m |= B_PS; }
-    if b2 & 0x02 != 0 { m |= B_TOUCHPAD; }
-    if b2 & 0x04 != 0 { m |= B_MIC; }
+    if b0 & 0x10 != 0 {
+        m |= B_SQUARE;
+    }
+    if b0 & 0x20 != 0 {
+        m |= B_CROSS;
+    }
+    if b0 & 0x40 != 0 {
+        m |= B_CIRCLE;
+    }
+    if b0 & 0x80 != 0 {
+        m |= B_TRIANGLE;
+    }
+    if b1 & 0x01 != 0 {
+        m |= B_L1;
+    }
+    if b1 & 0x02 != 0 {
+        m |= B_R1;
+    }
+    if b1 & 0x04 != 0 {
+        m |= B_L2D;
+    }
+    if b1 & 0x08 != 0 {
+        m |= B_R2D;
+    }
+    if b1 & 0x10 != 0 {
+        m |= B_CREATE;
+    }
+    if b1 & 0x20 != 0 {
+        m |= B_OPTIONS;
+    }
+    if b1 & 0x40 != 0 {
+        m |= B_L3;
+    }
+    if b1 & 0x80 != 0 {
+        m |= B_R3;
+    }
+    if b2 & 0x01 != 0 {
+        m |= B_PS;
+    }
+    if b2 & 0x02 != 0 {
+        m |= B_TOUCHPAD;
+    }
+    if b2 & 0x04 != 0 {
+        m |= B_MIC;
+    }
     (hat, m)
 }
 
@@ -659,7 +697,7 @@ fn parse_report(data: &[u8]) -> InputState {
     }
     let rid = data[0];
     let n = data.len();
-    
+
     let b: usize = if rid == 0x31 && n >= 78 {
         st.fmt = "bt-full";
         2
@@ -692,8 +730,16 @@ fn parse_report(data: &[u8]) -> InputState {
     st.hat = hat;
     st.buttons = m;
     if n >= b + 27 {
-        st.gyro = [i16le(data, b + 15), i16le(data, b + 17), i16le(data, b + 19)];
-        st.accel = [i16le(data, b + 21), i16le(data, b + 23), i16le(data, b + 25)];
+        st.gyro = [
+            i16le(data, b + 15),
+            i16le(data, b + 17),
+            i16le(data, b + 19),
+        ];
+        st.accel = [
+            i16le(data, b + 21),
+            i16le(data, b + 23),
+            i16le(data, b + 25),
+        ];
     }
     for i in 0..4 {
         let o = b + 32 + i * 4;
@@ -1149,7 +1195,7 @@ impl DualSenseHid {
                     &mut ovl,
                 )
             };
-            
+
             let nre: usize = if r != 0 {
                 // Synchronous completion: recover the actual byte count
                 // instead of assuming the whole buffer was filled.
@@ -1224,8 +1270,7 @@ impl DualSenseHid {
             let now = Instant::now();
             if now.duration_since(win_start) >= Duration::from_millis(500) {
                 let hz = win_count as f64 / now.duration_since(win_start).as_secs_f64();
-                self.hz_milli
-                    .store((hz * 1000.0) as u64, Ordering::Relaxed);
+                self.hz_milli.store((hz * 1000.0) as u64, Ordering::Relaxed);
                 win_start = now;
                 win_count = 0;
             }
@@ -1234,11 +1279,17 @@ impl DualSenseHid {
                     && !cb_panic_logged
                 {
                     cb_panic_logged = true;
-                    log("input callback panicked (forwarding/output may be interrupted)".to_string());
+                    log(
+                        "input callback panicked (forwarding/output may be interrupted)"
+                            .to_string(),
+                    );
                 }
             }
         }
-        log(format!("reader stopped for {} err={stop_err}", short_id(&self.dev_id)));
+        log(format!(
+            "reader stopped for {} err={stop_err}",
+            short_id(&self.dev_id)
+        ));
         // _cleanup drops here: closes the event and clears alive.
     }
 
@@ -1392,7 +1443,10 @@ impl DualSenseHid {
         let disconnected = match &mac {
             Some(mac) => {
                 let (ok, err) = bluetooth_ioctl_disconnect(mac);
-                (self.log)(format!("power off {}: ioctl_disconnect ok={ok} err={err}", short_id(mac)));
+                (self.log)(format!(
+                    "power off {}: ioctl_disconnect ok={ok} err={err}",
+                    short_id(mac)
+                ));
                 if ok {
                     true
                 } else {

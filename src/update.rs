@@ -3,14 +3,13 @@
 //! place (keeping the previous build as a .old backup beside the
 //! exe), and relaunch. Nothing runs unless the user clicks
 //! Check for updates / Update now in the About card.
+use sha2::Digest;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
-use sha2::Digest;
 use std::time::Duration;
 
-pub const LATEST_API: &str =
-    "https://api.github.com/repos/Bonbrake/DualSenseMini/releases/latest";
+pub const LATEST_API: &str = "https://api.github.com/repos/Bonbrake/DualSenseMini/releases/latest";
 
 #[derive(Debug)]
 pub enum UpdateEvent {
@@ -115,7 +114,11 @@ pub fn fetch_latest(tx: Sender<UpdateEvent>) {
 pub fn download_and_verify(tx: Sender<UpdateEvent>, zip_url: String, sums_url: String) {
     let run = || -> Result<PathBuf, String> {
         let client = client()?;
-        let zip_name = zip_url.rsplit('/').next().unwrap_or("update.zip").to_string();
+        let zip_name = zip_url
+            .rsplit('/')
+            .next()
+            .unwrap_or("update.zip")
+            .to_string();
         let sums = client
             .get(&sums_url)
             .send()
@@ -134,8 +137,7 @@ pub fn download_and_verify(tx: Sender<UpdateEvent>, zip_url: String, sums_url: S
             .map_err(|e| e.to_string())?;
         let total = resp.content_length().unwrap_or(0);
         let path = std::env::temp_dir().join("dualsense-mini-update.zip");
-        let mut file =
-            std::fs::File::create(&path).map_err(|e| format!("temp file: {e}"))?;
+        let mut file = std::fs::File::create(&path).map_err(|e| format!("temp file: {e}"))?;
         let mut hasher = sha2::Sha256::new();
         let mut done: u64 = 0;
         let mut last_sent: u64 = 0;
@@ -209,8 +211,7 @@ pub fn install_from_zip(zip_path: &Path) -> Result<(), String> {
         .to_path_buf();
     let old_exe = exe_dir.join("dualsense-mini.old.exe");
     let _ = std::fs::remove_file(&old_exe);
-    std::fs::rename(&exe_path, &old_exe)
-        .map_err(|e| format!("backup current exe: {e}"))?;
+    std::fs::rename(&exe_path, &old_exe).map_err(|e| format!("backup current exe: {e}"))?;
     let rollback = |old: &Path, cur: &Path| {
         let _ = std::fs::remove_file(cur);
         let _ = std::fs::rename(old, cur);
