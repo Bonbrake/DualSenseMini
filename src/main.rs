@@ -39,6 +39,11 @@ const TOGGLE_OFF_BG: Color32 = Color32::from_rgb(57, 57, 61);
 const ON_BRIGHT_DARK: Color32 = Color32::from_rgb(30, 30, 30);
 const VIGEMBUS_SYS: &str = r"C:\Windows\System32\drivers\ViGEmBus.sys";
 
+// Window visibility state shared with the watcher threads.
+const WIN_VISIBLE: u8 = 0;
+const WIN_PARKING: u8 = 1; // hide on the next frame (see update)
+const WIN_PARKED: u8 = 2;
+
 const POLL_OPTIONS: [(&str, u64); 6] = [
     ("No cap", 0),
     ("250 Hz (4 ms)", 4),
@@ -648,6 +653,8 @@ fn run_manager(
     let misses: std::cell::RefCell<HashMap<String, u32>> = std::cell::RefCell::new(HashMap::new());
     let failures: std::cell::RefCell<HashMap<String, Instant>> =
         std::cell::RefCell::new(HashMap::new());
+    let mut sent_off: HashMap<String, Instant> = HashMap::new();
+    let mut low_batt_warned: HashSet<String> = HashSet::new();
     // Block on the channel until a command arrives or the next scan is
     // due: no fixed-interval polling loop burning wakeups at idle.
     let dispatch = |c: Cmd| {
@@ -717,6 +724,48 @@ fn run_manager(
                 let _ = log_tx.send("scan panicked (recovered)".to_string());
             }
             last_scan = Instant::now();
+        }
+        // Parked-safe housekeeping lives here, not in the UI: a
+        // parked (tray-hidden) or minimized window gets no frames,
+        // so UI checks would never fire. The manager wakes every
+        // second.
+        let present: Vec<Arc<DeviceEntry>> = devices.lock().unwrap().values().cloned().collect();
+        // One-time-per-pad low-battery heads-up (lowest battery step,
+        // not charging) so a fading pad never dies mid-session silently.
+        low_batt_warned.retain(|id| present.iter().any(|e| &e.id == id));
+        for e in &present {
+            if low_batt_warned.contains(&e.id) {
+                continue;
+            }
+            let st = e.core.snapshot_state();
+            if let Some(p) = st.battery_pct {
+                if p <= 15 && !st.charging {
+                    low_batt_warned.insert(e.id.clone());
+                    let _ = log_tx.send(format!(
+                        "low battery on {}: {p}% - plug in USB-C to charge",
+                        hid::short_id(&e.id)
+                    ));
+                }
+            }
+        }
+        let idle_min = cfg.lock().unwrap().idle_min;
+        if idle_min > 0 {
+            sent_off.retain(|id, _| present.iter().any(|e| &e.id == id));
+            for e in &present {
+                if !e.bt {
+                    continue;
+                }
+                let idle_ms =
+                    hid::now_ms().saturating_sub(e.core.last_active_ms.load(Ordering::Relaxed));
+                if idle_ms > (idle_min as u64) * 60_000 && !sent_off.contains_key(&e.id) {
+                    sent_off.insert(e.id.clone(), Instant::now());
+                    let _ = log_tx.send(format!(
+                        "idle {idle_min} min: powering off {}",
+                        hid::short_id(&e.id)
+                    ));
+                    dispatch(Cmd::PowerOff(e.id.clone()));
+                }
+            }
         }
     }
 }
@@ -899,14 +948,15 @@ struct App {
     log_rx: mpsc::Receiver<String>,
     logs: VecDeque<String>,
     tray: Option<TrayState>,
-    sent_off: HashMap<String, Instant>,
     quitting: bool,
+    quitting_flag: Arc<std::sync::atomic::AtomicBool>,
+    window_state: Arc<std::sync::atomic::AtomicU8>,
+    park_frames: u8,
     nav: Option<String>,
     manager_done: Arc<std::sync::atomic::AtomicBool>,
     manager_handle: Option<std::thread::JoinHandle<()>>,
     last_tooltip: String,
     confirm_reset: bool,
-    low_batt_warned: HashSet<String>,
     show_report: bool,
     report_title: String,
     report_body: String,
@@ -918,7 +968,6 @@ struct App {
     notice: Option<String>,
     watchdog_fired: bool,
     confirm_reset_at: Option<Instant>,
-    window_hidden: bool,
     vigem_ok: bool,
     vigem_checked_at: Instant,
     prev_pad_count: usize,
@@ -1234,6 +1283,12 @@ impl App {
             cc.egui_ctx
                 .send_viewport_cmd(egui::ViewportCommand::Visible(true));
         }
+        let quitting_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let window_state = Arc::new(std::sync::atomic::AtomicU8::new(if start_hidden {
+            WIN_PARKED
+        } else {
+            WIN_VISIBLE
+        }));
         let mut app = Self {
             cfg,
             devices,
@@ -1241,14 +1296,15 @@ impl App {
             log_rx,
             logs: VecDeque::new(),
             tray,
-            sent_off: HashMap::new(),
             quitting: false,
+            quitting_flag: quitting_flag.clone(),
+            window_state: window_state.clone(),
+            park_frames: 0,
             nav: None,
             manager_done,
             manager_handle,
             last_tooltip: String::new(),
             confirm_reset: false,
-            low_batt_warned: HashSet::new(),
             show_report: false,
             report_title: String::new(),
             report_body: String::new(),
@@ -1260,7 +1316,6 @@ impl App {
             notice: None,
             watchdog_fired: false,
             confirm_reset_at: None,
-            window_hidden: start_hidden,
             vigem_ok: std::path::Path::new(VIGEMBUS_SYS).exists(),
             vigem_checked_at: Instant::now(),
             prev_pad_count: 0,
@@ -1285,6 +1340,7 @@ impl App {
         if app.show_event != 0 {
             let ev_addr = app.show_event;
             let ctx2 = cc.egui_ctx.clone();
+            let state_c = app.window_state.clone();
             if let Err(e) = std::thread::Builder::new()
                 .name("ds-show-watch".to_string())
                 .spawn(move || {
@@ -1299,25 +1355,104 @@ impl App {
                             break;
                         }
                         try_log_file("second launch - showing window");
-                        // egui viewport commands are only flushed by a
-                        // frame, and hidden windows may not get frames -
-                        // show the window directly instead.
-                        let title =
-                            hid::wide(&format!("DualSenseMini v{}", env!("CARGO_PKG_VERSION")));
-                        unsafe {
-                            let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
-                            if !hwnd.is_null() {
-                                ShowWindow(hwnd, 9); // SW_RESTORE
-                                SetForegroundWindow(hwnd);
-                            }
-                        }
-                        ctx2.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                        ctx2.send_viewport_cmd(egui::ViewportCommand::Focus);
-                        ctx2.request_repaint();
+                        state_c.store(WIN_VISIBLE, Ordering::Relaxed);
+                        raise_window(&ctx2);
                     }
                 })
             {
                 try_log_file(&format!("show watcher spawn failed ({e})"));
+            }
+        }
+        // Tray events must not wait for a frame: a parked (hidden)
+        // window gets no redraws, so update() cannot poll the tray
+        // channels. Dedicated threads block on them instead and raise
+        // the window directly (same out-of-band path as second launch).
+        if let Some(tray) = &app.tray {
+            let show_id = tray.show_id.clone();
+            let quit_id = tray.quit_id.clone();
+            let ctx3 = cc.egui_ctx.clone();
+            let state_c = app.window_state.clone();
+            let quitting_flag_c = app.quitting_flag.clone();
+            let cmd_tx_c = app.cmd_tx.clone();
+            if let Err(e) = std::thread::Builder::new()
+                .name("ds-tray-menu".to_string())
+                .spawn(move || loop {
+                    use tray_icon::menu::MenuEvent;
+                    match MenuEvent::receiver().recv() {
+                        Ok(ev) if ev.id == quit_id => {
+                            try_log_file("tray quit");
+                            quitting_flag_c.store(true, Ordering::Relaxed);
+                            let _ = cmd_tx_c.send(Cmd::Shutdown);
+                            state_c.store(WIN_VISIBLE, Ordering::Relaxed);
+                            raise_window(&ctx3);
+                            break;
+                        }
+                        Ok(ev) if ev.id == show_id => {
+                            try_log_file("tray show");
+                            state_c.store(WIN_VISIBLE, Ordering::Relaxed);
+                            raise_window(&ctx3);
+                        }
+                        Ok(_) => {}
+                        Err(_) => break,
+                    }
+                })
+            {
+                try_log_file(&format!("tray menu watcher spawn failed ({e})"));
+            }
+            let ctx4 = cc.egui_ctx.clone();
+            let state_c = app.window_state.clone();
+            if let Err(e) = std::thread::Builder::new()
+                .name("ds-tray-click".to_string())
+                .spawn(move || loop {
+                    use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
+                    match TrayIconEvent::receiver().recv() {
+                        Ok(
+                            TrayIconEvent::Click {
+                                button: MouseButton::Left,
+                                button_state: MouseButtonState::Down,
+                                ..
+                            }
+                            | TrayIconEvent::DoubleClick {
+                                button: MouseButton::Left,
+                                ..
+                            },
+                        ) => {
+                            try_log_file("tray click - showing window");
+                            state_c.store(WIN_VISIBLE, Ordering::Relaxed);
+                            raise_window(&ctx4);
+                        }
+                        Ok(_) => {}
+                        Err(_) => break,
+                    }
+                })
+            {
+                try_log_file(&format!("tray click watcher spawn failed ({e})"));
+            }
+        }
+        // Backstop for the park spin: if any widget (e.g. a fading
+        // scrollbar) requests a repaint on the hide pass or the
+        // passes right after, that request comes due on the hidden
+        // window, never delivers, and eframe's loop is stranded in
+        // Poll busy-spinning (it only leaves Poll for WaitUntil when
+        // a future repaint entry remains). While parked, keep one
+        // far-future entry alive: due entries are then consumed
+        // and the loop falls back to WaitUntil instead of spinning.
+        // Re-requesting is a no-op while an entry exists (egui only
+        // escalates to earlier times), and recreates it within
+        // 250 ms if the 30-day entry ever comes due.
+        {
+            let state_c = app.window_state.clone();
+            let ctx_kick = cc.egui_ctx.clone();
+            if let Err(e) = std::thread::Builder::new()
+                .name("ds-park-kick".to_string())
+                .spawn(move || loop {
+                    std::thread::sleep(Duration::from_millis(250));
+                    if state_c.load(Ordering::Relaxed) == WIN_PARKED {
+                        ctx_kick.request_repaint_after(Duration::from_secs(30 * 86_400));
+                    }
+                })
+            {
+                try_log_file(&format!("park kick watcher spawn failed ({e})"));
             }
         }
         if demo {
@@ -1566,40 +1701,9 @@ impl App {
     fn shutdown(&mut self) {
         if !self.quitting {
             self.quitting = true;
+            self.quitting_flag.store(true, Ordering::Relaxed);
             self.quitting_since = Some(Instant::now());
             let _ = self.cmd_tx.send(Cmd::Shutdown);
-        }
-    }
-
-    fn poll_tray(&mut self, ctx: &egui::Context) {
-        use tray_icon::menu::MenuEvent;
-        use tray_icon::TrayIconEvent;
-        let mut show = false;
-        let mut quit = false;
-        if let Some(tray) = &self.tray {
-            while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
-                if matches!(
-                    ev,
-                    TrayIconEvent::Click { .. } | TrayIconEvent::DoubleClick { .. }
-                ) {
-                    show = true;
-                }
-            }
-            while let Ok(ev) = MenuEvent::receiver().try_recv() {
-                if ev.id == tray.quit_id {
-                    quit = true;
-                } else if ev.id == tray.show_id {
-                    show = true;
-                }
-            }
-        }
-        if show {
-            self.window_hidden = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        }
-        if quit {
-            self.shutdown();
         }
     }
 
@@ -2691,8 +2795,102 @@ fn windows_version_uncached() -> String {
     }
 }
 
+/// Raise the main window from a watcher thread: show it with Win32
+/// first (egui viewport commands are only flushed by a frame, and a
+/// hidden window may get none), then queue the egui side and ask for
+/// a repaint - by now the window is visible, so the redraw lands.
+fn raise_window(ctx: &egui::Context) {
+    unsafe {
+        let title = hid::wide(&format!("DualSenseMini v{}", env!("CARGO_PKG_VERSION")));
+        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+        if !hwnd.is_null() {
+            ShowWindow(hwnd, 9); // SW_RESTORE (also un-minimizes)
+            if IsWindowVisible(hwnd) == 0 {
+                ShowWindow(hwnd, 1); // SW_SHOWNORMAL
+            }
+            // Steal foreground the legal way: attach to the current
+            // foreground thread's input queue, or Windows refuses
+            // SetForegroundWindow from a background thread.
+            let fg = GetForegroundWindow();
+            if fg != hwnd {
+                let cur = GetCurrentThreadId();
+                let fg_thread = GetWindowThreadProcessId(fg, std::ptr::null_mut());
+                let attached =
+                    fg_thread != 0 && fg_thread != cur && AttachThreadInput(cur, fg_thread, 1) != 0;
+                BringWindowToTop(hwnd);
+                SetForegroundWindow(hwnd);
+                if attached {
+                    AttachThreadInput(cur, fg_thread, 0);
+                }
+            }
+            if GetForegroundWindow() != hwnd {
+                // Could not take focus: flash the taskbar button so
+                // the user can see the window is waiting there.
+                let mut info = FlashwInfo {
+                    cb_size: std::mem::size_of::<FlashwInfo>() as u32,
+                    hwnd,
+                    flags: 3 | 12, // FLASHW_ALL | FLASHW_TIMERNOFG
+                    count: 5,
+                    timeout: 0,
+                };
+                FlashWindowEx(&mut info);
+            }
+        }
+    }
+    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    ctx.request_repaint();
+}
+
+#[repr(C)]
+struct FlashwInfo {
+    cb_size: u32,
+    hwnd: *mut std::ffi::c_void,
+    flags: u32,
+    count: u32,
+    timeout: u32,
+}
+
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // The tray watcher may have requested quit while parked (no
+        // frames ran to notice); adopt it before anything reads
+        // self.quitting.
+        if !self.quitting && self.quitting_flag.load(Ordering::Relaxed) {
+            self.quitting = true;
+            self.quitting_since = Some(Instant::now());
+        }
+        // Second phase of tray parking: hide two frames after the
+        // WM_CLOSE frame, not on it or the next one. The close input
+        // queues a settle repaint that lands on the frame after it;
+        // hiding while that request is still queued would let it
+        // come due on the hidden window, where it never delivers -
+        // leaving eframe's loop busy-spinning at 100% CPU with
+        // update() frozen. Two frames on, the queue is drained.
+        if self.window_state.load(Ordering::Relaxed) == WIN_PARKING {
+            self.park_frames = self.park_frames.saturating_add(1);
+            if self.park_frames >= 2 {
+                self.park_frames = 0;
+                if self.quitting {
+                    self.window_state.store(WIN_VISIBLE, Ordering::Relaxed);
+                } else {
+                    self.window_state.store(WIN_PARKED, Ordering::Relaxed);
+                    // Hide with Win32, not ViewportCommand::Visible(false):
+                    // sending that command requests an immediate repaint,
+                    // which would come due on the just-hidden window,
+                    // never deliver, and spin the event loop. egui-winit
+                    // only applies visibility from commands, so SW_HIDE
+                    // sticks; raise_window's Visible(true) re-syncs on wake.
+                    let title = hid::wide(&format!("DualSenseMini v{}", env!("CARGO_PKG_VERSION")));
+                    let hwnd = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
+                    if !hwnd.is_null() {
+                        unsafe {
+                            ShowWindow(hwnd, 0); // SW_HIDE
+                        }
+                    }
+                }
+            }
+        }
         let watchdog_expired = self.quitting
             && !self.manager_done.load(Ordering::Relaxed)
             && self
@@ -2708,8 +2906,15 @@ impl eframe::App for App {
                 // Park in the tray; quit from the tray menu or the Quit
                 // button so a title-bar close never powers pads off.
                 self.push_log("close_requested: parking to tray".to_string());
-                self.window_hidden = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                self.window_state.store(WIN_PARKING, Ordering::Relaxed);
+                self.park_frames = 0;
+                // Drop the report dialog so its text cursor blink
+                // cannot schedule repaints while parked (a due
+                // repaint on a hidden window spins the event loop).
+                self.show_report = false;
+                self.report_cache = None;
+                // Visible(false) is sent by the hide pass at the top
+                // of the next frame, not here (see WIN_PARKING).
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             } else {
                 self.push_log("close_requested: quitting".to_string());
@@ -2776,7 +2981,6 @@ impl eframe::App for App {
                 self.update_rx = Some(rx);
             }
         }
-        self.poll_tray(ctx);
         // Watchdog: if the manager wedges during shutdown (a hung BT
         // call has no timeout), close anyway after 5s instead of
         // trapping the window forever. Dropping the JoinHandle
@@ -2815,27 +3019,8 @@ impl eframe::App for App {
         }
         self.prev_pad_count = entries.len();
 
-        // One-time-per-pad low-battery heads-up (lowest battery step,
-        // not charging) so a fading pad never dies mid-session silently.
-        {
-            self.low_batt_warned
-                .retain(|id| entries.iter().any(|e| &e.id == id));
-            for e in &entries {
-                if self.low_batt_warned.contains(&e.id) {
-                    continue;
-                }
-                let st = e.core.snapshot_state();
-                if let Some(p) = st.battery_pct {
-                    if p <= 15 && !st.charging {
-                        self.low_batt_warned.insert(e.id.clone());
-                        self.push_log(format!(
-                            "low battery on {}: {p}% - plug in USB-C to charge",
-                            hid::short_id(&e.id)
-                        ));
-                    }
-                }
-            }
-        }
+        // Low-battery heads-ups run in the manager thread (see
+        // run_manager) so they fire while parked in the tray.
 
         {
             let tip = if entries.is_empty() {
@@ -3299,27 +3484,8 @@ impl eframe::App for App {
             }
         }
 
-        // idle auto-disconnect
-        let idle_min = self.cfg.lock().unwrap().idle_min;
-        if idle_min > 0 {
-            self.sent_off
-                .retain(|id, _| entries.iter().any(|e| &e.id == id));
-            for e in &entries {
-                if !e.bt {
-                    continue;
-                }
-                let idle_ms =
-                    hid::now_ms().saturating_sub(e.core.last_active_ms.load(Ordering::Relaxed));
-                if idle_ms > (idle_min as u64) * 60_000 && !self.sent_off.contains_key(&e.id) {
-                    self.sent_off.insert(e.id.clone(), Instant::now());
-                    self.push_log(format!(
-                        "idle {idle_min} min: powering off {}",
-                        hid::short_id(&e.id)
-                    ));
-                    self.send_cmd(Cmd::PowerOff(e.id.clone()));
-                }
-            }
-        }
+        // Idle auto power-off runs in the manager thread (see
+        // run_manager) so it still fires while parked in the tray.
 
         // Defer old-backup cleanup until after the first frame has
         // run: a build that panics on its first frame keeps its
@@ -3329,21 +3495,31 @@ impl eframe::App for App {
             update::cleanup_old_backups();
         }
 
-        // Adaptive repaint: live surfaces (pad page, dialog, dragging,
-        // quitting) run at frame rate; everything else - including the
-        // tray-parked heartbeat that polls tray/log/idle logic - runs
-        // at 4 fps instead of burning a core at 60 fps forever. egui
-        // still repaints immediately on real input events.
-        if ctx.input(|i| i.viewport().focused) == Some(true) {
-            self.window_hidden = false;
+        // Adaptive repaint. While parked in the tray or minimized,
+        // schedule NOTHING: a due repaint on a hidden window is never
+        // delivered (no WM_PAINT), and eframe's loop then busy-spins
+        // at 100% CPU with update() frozen - tray Show/Quit, idle
+        // power-off and low-battery checks must not depend on frames
+        // (watcher threads and the manager own those). A watcher
+        // raising the window calls
+        // request_repaint once visible, which restarts frames.
+        // The ds-park-kick thread keeps a far-future repaint entry
+        // alive while parked so a widget request landing on the
+        // hide pass cannot strand the loop in Poll.
+        let window_state = self.window_state.load(Ordering::Relaxed);
+        let minimized = ctx.input(|i| i.viewport().minimized) == Some(true);
+        if window_state == WIN_PARKING {
+            // The hide lands next frame; make sure it comes promptly.
+            ctx.request_repaint_after(Duration::from_millis(16));
+        } else if window_state != WIN_PARKED && !minimized {
+            // Live surfaces run at frame rate only while focused;
+            // an unfocused window behind a game repaints at 4 fps.
+            let focused = ctx.input(|i| i.viewport().focused) == Some(true);
+            let fast = self.quitting
+                || ctx.input(|i| i.pointer.primary_down())
+                || (focused && (self.show_report || self.nav.is_some()));
+            ctx.request_repaint_after(Duration::from_millis(if fast { 16 } else { 250 }));
         }
-        let hidden = self.window_hidden || ctx.input(|i| i.viewport().minimized) == Some(true);
-        let fast = !hidden
-            && (self.quitting
-                || self.show_report
-                || self.nav.is_some()
-                || ctx.input(|i| i.pointer.primary_down()));
-        ctx.request_repaint_after(Duration::from_millis(if fast { 16 } else { 250 }));
     }
 }
 
@@ -3368,6 +3544,21 @@ extern "system" {
     fn SetEvent(h: *mut std::ffi::c_void) -> i32;
     fn ResetEvent(h: *mut std::ffi::c_void) -> i32;
     fn WaitForSingleObject(h: *mut std::ffi::c_void, ms: u32) -> u32;
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn IsWindowVisible(h: *mut std::ffi::c_void) -> i32;
+    fn BringWindowToTop(h: *mut std::ffi::c_void) -> i32;
+    fn GetForegroundWindow() -> *mut std::ffi::c_void;
+    fn GetWindowThreadProcessId(h: *mut std::ffi::c_void, pid: *mut u32) -> u32;
+    fn AttachThreadInput(id_attach: u32, id_attach_to: u32, attach: i32) -> i32;
+    fn FlashWindowEx(info: *mut FlashwInfo) -> i32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetCurrentThreadId() -> u32;
 }
 
 fn main() {

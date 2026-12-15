@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [2.9.2] - 2026-12-15
+
+### Fixed
+
+- Tray Show/Quit and tray-click show now work while parked in the tray (watcher threads raise the window out-of-band instead of waiting for a UI frame that a hidden window never gets); second-launch Show also takes foreground reliably, with a taskbar-button flash fallback
+- Parked-in-tray / minimized app no longer pegs a CPU core: no repaint is scheduled while hidden and a watcher thread keeps one far-future repaint entry alive while parked, which previously left the event loop busy-spinning with the UI frozen (the laggy taskbar/tray menu)
+- Idle auto power-off and low-battery warnings now run in the device manager thread, so they fire while parked instead of only while the window is open
+- Unfocused window repaints at 4 fps instead of 60 fps when a pad page is open
+
 ## [2.9.1] - 2026-12-14
 
 ### Added
