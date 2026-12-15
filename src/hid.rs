@@ -424,6 +424,28 @@ fn parse_mac(path: &str) -> Option<String> {
     }
 }
 
+/// Bluetooth address for disconnect calls. Pads first enumerated via
+/// the HID GUID have no MAC in their path (parse_mac is None) and the
+/// BT-GUID twin loses dedup, so recover the address from the serial:
+/// over BT the DualSense serial number is the 12-hex address.
+fn bt_mac(mac: &Option<String>, serial: Option<&str>, bt: bool) -> Option<String> {
+    if let Some(m) = mac {
+        return Some(m.clone());
+    }
+    if !bt {
+        return None;
+    }
+    let hex: String = serial?
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .collect();
+    if hex.len() == 12 {
+        Some(hex.to_uppercase())
+    } else {
+        None
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct DevInfo {
     pub path: String,
@@ -1359,7 +1381,7 @@ impl DualSenseHid {
     pub fn power_off(&self) -> bool {
         let _ = self.send_output(0, 0, 0, (0, 0, 0));
         let _ = self.send_player_leds(PLAYER_LEDS_OFF);
-        let mac = self.info.mac.clone();
+        let mac = bt_mac(&self.info.mac, self.info.serial.as_deref(), self.info.bt);
         // Disconnect the BT link before closing the HID handles.
         let disconnected = match &mac {
             Some(mac) => {
@@ -1387,7 +1409,13 @@ impl DualSenseHid {
                     }
                 }
             }
-            None => false,
+            None => {
+                (self.log)(format!(
+                    "power off {}: no Bluetooth address available - pad stays on",
+                    short_id(&self.dev_id)
+                ));
+                false
+            }
         };
         self.close();
         disconnected
@@ -1442,5 +1470,35 @@ impl DualSenseHid {
 impl Drop for DualSenseHid {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bt_mac;
+
+    #[test]
+    fn bt_mac_prefers_path_mac() {
+        let mac = Some("48188D6928F6".to_string());
+        assert_eq!(
+            bt_mac(&mac, Some("24a6faf8c3af"), true).as_deref(),
+            Some("48188D6928F6")
+        );
+    }
+
+    #[test]
+    fn bt_mac_falls_back_to_serial() {
+        // HID-GUID enumeration: no MAC in path, serial is the address.
+        assert_eq!(
+            bt_mac(&None, Some("48188d6928f6"), true).as_deref(),
+            Some("48188D6928F6")
+        );
+    }
+
+    #[test]
+    fn bt_mac_rejects_wired_and_non_mac_serials() {
+        assert_eq!(bt_mac(&None, Some("48188d6928f6"), false), None);
+        assert_eq!(bt_mac(&None, Some("1234"), true), None);
+        assert_eq!(bt_mac(&None, None, true), None);
     }
 }

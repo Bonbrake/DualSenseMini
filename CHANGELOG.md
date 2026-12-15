@@ -6,6 +6,10 @@
 
 - `scripts/install.ps1`: installs the release build to `%LOCALAPPDATA%\Programs\DualSenseMini` and repairs the Start Menu/taskbar shortcuts and the autostart path after `cargo clean` or a repo move
 
+### Fixed
+
+- Manual, idle, and Quit Bluetooth power-off now work on pads first enumerated via the HID GUID: their path carries no MAC, so the disconnect address is recovered from the DualSense serial (the BT address) instead of silently failing
+
 ## [2.9.0] - 2026-12-13
 
 ### Added
