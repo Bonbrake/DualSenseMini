@@ -8,13 +8,9 @@ No profiles, no macros, no accounts.
 
 [Download and connect](#download-and-connect) - [Day to day](#day-to-day) - [Settings](#settings) - [Xbox 360 mode](#xbox-360-mode) - [Troubleshooting](#troubleshooting) - [Build from source](#building-from-source)
 
-![DualSenseMini pad page with simulated live input](docs/demo.gif)
+![DualSenseMini General page](docs/screenshot-general.png)
 
-*Simulated input (demo mode) - the real readout updates live from your pad.*
-
-## Try it in your browser (no download)
-
-**[bonbrake.github.io/DualSenseMini](https://bonbrake.github.io/DualSenseMini/)** — the web edition. Pair your DualSense (Bluetooth or USB-C), press any button on the pad, and play with live sticks, triggers, buttons and rumble via the Gamepad API. Nothing to install; lightbar colour and Xbox 360 mode still need the Windows app below.
+*The real app (v2.9.2): global settings and ViGEmBus status, with per-pad pages behind the sidebar.*
 
 ## Download and connect
 
