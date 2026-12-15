@@ -2,6 +2,8 @@
 
 Build instructions live in the README (Building from source) - that is the
 single canonical copy. `cargo build --release` must pass without warnings.
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
+`cargo test` are gated in CI - run them before pushing.
 
 - Test HID changes with a real DualSense over **both** USB and Bluetooth.
 - Never commit `config.json`, `*.log` files or anything from `target\`.

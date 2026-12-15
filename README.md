@@ -38,7 +38,7 @@ Needs Windows 10/11 (64-bit) and a standard DualSense (DualSense Edge is not rec
 | **Deadzone + vibration cap** | Virtual-pad stick deadzone; rumble cap with test button |
 | **Lightbar + player LEDs** | Color/brightness and LED toggle, sent independently |
 | **Xbox 360 mode** | Optional ViGEmBus emulation; rumble forwarded where supported |
-| **Idle power-off** | Drops the Bluetooth link after N idle minutes (wake with PS); manual button is Bluetooth-only |
+| **Idle power-off** | Drops the Bluetooth link after N idle minutes (wake with PS); manual button is Bluetooth-only. Off by default - set it under General |
 | **Tray + autostart** | Closing parks to tray; Quit exits (and powers off Bluetooth pads) |
 
 ## Xbox 360 mode
